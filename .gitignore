@@ -1,0 +1,10 @@
+node_modules/
+# Personal data: the database, the candidate profile and generated application files.
+/data/
+/profile/
+/out/
+# Personal settings: search keywords, home city, languages and preferences.
+/config.json
+/tercihler.md
+# Personal to-do list.
+/TODO.md

@@ -1,0 +1,141 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { openDb } from '../db.ts';
+import { keepLocation, laneHint } from '../filter.ts';
+import { getText } from '../http.ts';
+import { decodeEntities, htmlToText, norm } from '../text.ts';
+import type { Config, Lane, RawJob } from '../types.ts';
+
+const BASE = 'https://www.kariyer.net';
+
+/**
+ * Public search pages (no login) from config.json's `kariyerSearches`, one page each, at most MAX_SEARCHES.
+ * robots.txt allows /is-ilanlari and ?kw=; it disallows /filtre, ?ckw and ?v=.
+ * Detail pages: at most MAX_DETAILS per run, only for cards that pass the location and lane filter.
+ * The site's bot check (PerimeterX) answered 403 with a captcha after ~95 requests in an hour (2026-12-07),
+ * so a run stays at 6 list pages plus 15 details.
+ */
+const MAX_SEARCHES = 6;
+const MAX_DETAILS = 15;
+const DISALLOWED = /\/filtre|[?&](ckw|v)=/;
+const PAUSE_MS = 3000;
+const LANE_ORDER: Lane[] = ['core', 'diploma', 'easy'];
+
+export interface KariyerCard {
+  id: string;
+  path: string;
+  title: string;
+  company: string;
+  /** Empty for remote postings. */
+  location: string;
+  /** "İş Yerinde", "Hibrit" or "Uzaktan / Remote". */
+  workModel: string;
+  workType: string;
+  sector: string;
+  /** Relative age as shown, e.g. "3 gün". */
+  age: string;
+}
+
+const attr = (s: string, name: string): string => decodeEntities(s.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1] ?? '').trim();
+const inner = (s: string, re: RegExp): string => decodeEntities(s.match(re)?.[1] ?? '').trim();
+
+/** Job cards of a search result page, without duplicates (sponsored cards repeat). */
+export function parseKariyerList(html: string): KariyerCard[] {
+  const cards = new Map<string, KariyerCard>();
+  for (const chunk of html.split('data-test="ad-card"').slice(1)) {
+    const link = chunk.match(/href="(\/is-ilani\/[^"]*-(\d+))"/);
+    if (!link) continue;
+    const id = link[2] as string;
+    if (cards.has(id)) continue;
+    cards.set(id, {
+      id,
+      path: link[1] as string,
+      title: inner(chunk, /data-test="ad-card-title"[^>]*>([^<]*)/),
+      company: inner(chunk, /data-test="subtitle"[^>]*>([^<]*)/),
+      location: inner(chunk, /data-test="location"[^>]*>([^<]*)/),
+      workModel: attr(chunk, 'workModelText'),
+      workType: attr(chunk, 'workTypeText'),
+      sector: attr(chunk, 'sectorName'),
+      age: attr(chunk, 'time'),
+    });
+  }
+  return [...cards.values()];
+}
+
+/** The posting text and date of a detail page; the date comes from the title ("... İş İlanı - 04.12.2026"). */
+export function parseKariyerDetail(html: string): { description: string; postedAt: string | null } {
+  const start = html.indexOf('data-test="qualifications-and-job-description"');
+  const footer = html.indexOf('job-detail-description-footer', start);
+  const end = footer < 0 ? undefined : html.lastIndexOf('<', footer);
+  const body = start < 0 ? '' : html.slice(html.indexOf('>', start) + 1, end);
+  const date = html.match(/<title>[^<]*?(\d{2})\.(\d{2})\.(\d{4})\s*<\/title>/);
+  return {
+    description: htmlToText(body),
+    postedAt: date ? `${date[3]}-${date[2]}-${date[1]}T00:00:00.000Z` : null,
+  };
+}
+
+const UNIT_MS: Record<string, number> = { dakika: 60_000, saat: 3_600_000, gün: 86_400_000, hafta: 604_800_000, ay: 2_592_000_000 };
+
+/** "3 gün" (3 days ago) as an ISO time; null when the text is not a relative age. */
+export function ageToIso(age: string, now = Date.now()): string | null {
+  const m = age.trim().match(/^(\d+)\s*(dakika|saat|gün|hafta|ay)/);
+  return m ? new Date(now - Number(m[1]) * (UNIT_MS[m[2] as string] as number)).toISOString() : null;
+}
+
+function toRawJob(c: KariyerCard, detail?: { description: string; postedAt: string | null }): RawJob {
+  const facts = [c.workModel, c.workType, c.sector && `Sektör: ${c.sector}`].filter(Boolean).join(' · ');
+  return {
+    source: 'kariyer',
+    externalId: c.id,
+    company: c.company || 'Gizli Firma',
+    title: c.title,
+    location: [c.location, c.workModel].filter(Boolean).join(', '),
+    remote: c.workModel ? /uzaktan|remote/i.test(c.workModel) : null,
+    url: BASE + c.path,
+    description: detail?.description ? `${facts}\n\n${detail.description}` : facts,
+    salary: null,
+    postedAt: detail?.postedAt ?? ageToIso(c.age),
+  };
+}
+
+// Personal, non-commercial use only (kariyer.net Genel Koşullar); link back to the posting; keep volume low.
+export async function fetchKariyer(config: Config): Promise<RawJob[]> {
+  const searches = config.kariyerSearches.slice(0, MAX_SEARCHES);
+  const bad = searches.find((p) => !p.startsWith('/is-ilanlari') || DISALLOWED.test(p));
+  if (bad) throw new Error(`kariyer.net: search path "${bad}" is outside what robots.txt allows`);
+  const cards = new Map<string, KariyerCard>();
+  for (const [i, path] of searches.entries()) {
+    if (i) await sleep(PAUSE_MS);
+    for (const c of parseKariyerList(await getText(BASE + path))) if (!cards.has(c.id)) cards.set(c.id, c);
+  }
+  if (!cards.size) throw new Error('kariyer.net: no job cards on any search page (layout changed, or blocked)');
+
+  const jobs = [...cards.values()].map((c) => toRawJob(c));
+  // Lists carry no description, so fetch details for new postings the pre-filter would keep, then for stored
+  // postings that still have card text only (fetch fills those in); core lane first, then remote or in the home city.
+  // A stored description without a blank line is card text only: toRawJob adds the detail after one.
+  const db = openDb();
+  const rows = db.prepare("SELECT id, description, status FROM jobs WHERE source = 'kariyer'").all() as { id: string; description: string; status: string }[];
+  db.close();
+  const stored = new Map(rows.map((r) => [r.id, !r.description.includes('\n\n') && !['skipped', 'rejected'].includes(r.status)]));
+  const stub = (j: RawJob): boolean | undefined => stored.get(`kariyer:${j.externalId}`);
+  const home = norm(config.homeCity);
+  const rank = (j: RawJob): number =>
+    (stub(j) ? 10 : 0) + LANE_ORDER.indexOf(laneHint(j.title, config) as Lane) * 2 + (j.remote || norm(j.location).includes(home) ? 0 : 1);
+  const wanted = jobs
+    .filter((j) => keepLocation(j.location, j.remote) && laneHint(j.title, config) && stub(j) !== false)
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, MAX_DETAILS);
+  for (const job of wanted) {
+    await sleep(PAUSE_MS);
+    const card = cards.get(job.externalId) as KariyerCard;
+    try {
+      Object.assign(job, toRawJob(card, parseKariyerDetail(await getText(job.url))));
+    } catch (e) {
+      // Usually the bot check: stop here instead of retrying; the remaining postings keep their card text.
+      console.warn(`kariyer: detail ${job.externalId} failed (${(e as Error).message}); no more details this run`);
+      break;
+    }
+  }
+  return jobs;
+}

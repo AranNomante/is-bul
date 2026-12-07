@@ -1,0 +1,167 @@
+import { escapeRe, norm, relevance, words } from './text.ts';
+import type { BlockedCountry, Config, Lane, RawJob } from './types.ts';
+
+const LANE_ORDER: Lane[] = ['core', 'diploma', 'easy'];
+
+/** Title rules from config.json: per lane, regex alternatives matched as whole words; `excludeTitles` drops a title first. */
+export type LaneRules = Pick<Config, 'lanes' | 'excludeTitles'>;
+
+const compiled = new WeakMap<LaneRules, { lanes: [Lane, RegExp][]; exclude: RegExp }>();
+function compile(rules: LaneRules): { lanes: [Lane, RegExp][]; exclude: RegExp } {
+  let c = compiled.get(rules);
+  if (!c) {
+    c = {
+      lanes: LANE_ORDER.map((lane) => [lane, words(rules.lanes[lane].join('|'))]),
+      exclude: words(rules.excludeTitles.join('|')),
+    };
+    compiled.set(rules, c);
+  }
+  return c;
+}
+
+// Gigs that train a model are easy-lane work even when they name an engineering role.
+const AI_GIG = words(String.raw`ai (qa )?(trainer|tutor)|llm trainer|ai task auditor`);
+// Languages a posting may ask for, one entry each: the English name (as in config.json's `languages`) first, then other names.
+const LANGUAGES = [
+  'afrikaans', 'albanian', 'american sign', 'amharic', 'arabic|arapça', 'armenian', 'asturian', 'aymara',
+  'azerbaijani|azeri', 'bangla', 'basque', 'belarusian', 'bengali', 'bosnian', 'british sign', 'bulgarian', 'burmese',
+  'cantonese', 'catalan', 'chinese|çince', 'creole', 'croatian', 'czech', 'danish', 'dutch', 'estonian', 'filipino',
+  'finnish', 'flemish', 'french|fransızca', 'fulah', 'galician', 'georgian', 'german|almanca', 'greek', 'guaran[ií]',
+  'gujarati', 'hausa', 'hebrew', 'hindi', 'hungarian', 'icelandic', 'igbo', 'indonesian', 'italian|italyanca',
+  'japanese|japonca', 'javanese', 'kabuverdianu', 'kannada', 'kaqchikel', 'kazakh', 'khmer', "k['’]iche",
+  'kinyarwanda', 'korean', 'kurdish', 'kyrgyz', 'lao', 'latvian', 'lithuanian', 'luo', 'luxembourgish', 'macedonian',
+  'malay', 'malayalam', 'maltese', 'mandarin', 'm[aā]ori', 'mapudungun', 'marathi', 'mayan', 'mongolian', 'nahuatl',
+  'nepali', 'norwegian', 'occitan', 'oromo', 'pashto', 'persian|farsi', 'polish', 'portuguese', 'punjabi', 'romanian',
+  'russian|rusça', 'serbian', 'sinhala', 'slovak', 'slovene', 'slovenian', 'somali', 'spanish|ispanyolca', 'swahili',
+  'swedish', 'tagalog', 'taiwanese', 'tajik', 'tamil', 'telugu', 'thai', 'tigrinya', 'ukrainian', 'umbundu', 'urdu',
+  'uyghur', 'uzbek', 'vietnamese', 'welsh', 'wolof', 'xhosa', 'yoruba', 'zulu', 'turkish|türkçe', 'english|ingilizce',
+];
+
+/** Whether a title names a language outside `spoken`, the languages in config.json. */
+export function needsOtherLanguage(title: string, spoken: string[]): boolean {
+  const other = LANGUAGES.filter((l) => !spoken.includes(l.split('|')[0] as string));
+  return words(other.join('|')).test(norm(title));
+}
+
+/**
+ * The lane a title suggests, first match in lane order (core, diploma, easy);
+ * `extra` (e.g. the start of an HN post) is searched when the title says nothing.
+ */
+export function laneHint(title: string, rules: LaneRules, extra = ''): Lane | null {
+  const { lanes, exclude } = compile(rules);
+  const match = (text: string): Lane | undefined => lanes.find(([, re]) => re.test(text))?.[0];
+  const t = norm(title);
+  if (exclude.test(t)) return null;
+  return AI_GIG.test(t) ? 'easy' : (match(t) ?? match(norm(extra)) ?? null);
+}
+
+// Places that on their own make a posting reachable from Turkey ("tr" is Lever's country code).
+const LOC_OPEN = words(
+  String.raw`anywhere|worldwide|world-wide|global(ly)?|emea|europe|european|eu|cet|cest|eet|international|turkey|türkiye|turkiye|tr|istanbul|ankara|izmir|antalya|bursa|kocaeli|gebze|eskişehir`,
+);
+const LOC_REMOTE = words(String.raw`remote|remotely|distributed|wfh|work from home|home office|uzaktan`);
+// Without one of the open places above, these usually exclude a candidate living in Turkey:
+// other countries and regions, Lever's country codes, US states and time zones, big cities abroad.
+const LOC_CLOSED = words(
+  String.raw`us|usa|u\.s\.?|united states|canada|north america|south america|central america|americas|amer|namer|noram|latam|latin america|apac|asia|asia pacific|anz|oceania|india|australia|new zealand|brazil|mexico|argentina|chile|colombia|peru|uruguay|costa rica|japan|china|hong kong|taiwan|korea|south korea|singapore|vietnam|indonesia|malaysia|thailand|philippines|pakistan|bangladesh|sri lanka|uk|united kingdom|england|scotland|wales|ireland|germany|france|spain|netherlands|poland|portugal|italy|sweden|norway|denmark|finland|iceland|switzerland|austria|belgium|luxembourg|czechia|czech republic|slovakia|slovenia|hungary|romania|bulgaria|greece|croatia|serbia|estonia|latvia|lithuania|ukraine|cyprus|malta|russia|kazakhstan|israel|uae|dubai|qatar|saudi arabia|egypt|morocco|nigeria|kenya|ghana|south africa|gb|ca|fr|nl|pl|pt|dk|fi|ie|au|br|mx|jp|sg|ae|est|edt|pst|pdt|california|texas|florida|colorado|massachusetts|illinois|virginia|new jersey|north carolina|utah|arizona|oregon|ohio|michigan|minnesota|pennsylvania|maryland|washington|new york|nyc|san francisco|bay area|seattle|austin|boston|chicago|los angeles|denver|atlanta|miami|dallas|houston|philadelphia|portland|san diego|san jose|palo alto|mountain view|menlo park|toronto|vancouver|montreal|london|berlin|munich|hamburg|paris|amsterdam|dublin|madrid|barcelona|lisbon|warsaw|prague|stockholm|copenhagen|oslo|helsinki|zurich|vienna|brussels|bucharest|tel aviv|bangalore|bengaluru|hyderabad|pune|tokyo|seoul|sydney|melbourne|sao paulo|são paulo|mexico city|buenos aires|bogota|bogotá|cape town|lagos|nairobi|cairo`,
+);
+// "City, ST" addresses in the US.
+const US_STATE_CODE = /,\s*(?:al|ak|az|ca|co|ct|dc|fl|ga|il|ma|md|mi|mn|nc|nj|ny|oh|pa|tx|ut|va|wa)(?![\p{L}\p{N}])/u;
+
+export function keepLocation(location: string, remote: boolean | null): boolean {
+  const loc = norm(location.replace(/https?:\/\/\S+/g, ' '));
+  if (LOC_OPEN.test(loc)) return true;
+  return (remote === true || LOC_REMOTE.test(loc)) && !LOC_CLOSED.test(loc) && !US_STATE_CODE.test(loc);
+}
+
+/** Postings first published longer ago than this are left out: mostly evergreen or ghost listings. */
+export const MAX_AGE_DAYS = 60;
+
+export function isStale(postedAt: string | null, now = Date.now()): boolean {
+  if (!postedAt) return false;
+  const t = Date.parse(postedAt);
+  return Number.isFinite(t) && now - t > MAX_AGE_DAYS * 86_400_000;
+}
+
+// What may follow a blocked name in the company field: legal forms and brand suffixes ("Mercor, Inc.", "Outlier AI", "Turing.com").
+const COMPANY_TAIL = String.raw`(?:[\s,]+(?:inc|llc|ltd|limited|gmbh|corp|corporation|co|ai|hq)\.?|\.(?:ai|com|io))*`;
+// The end of the company name: the end of the field, or a separator before more text, as in an HN post's first line
+// ("Tether / Holepunch – Senior Node.js Engineer – Remote"); a plain space is not one ("Prolific Machines").
+const COMPANY_END = String.raw`(?:$|\s*[|/–—(]|\s+-\s)`;
+// Top-level domains of a company's own site; "turing" in turing.ac.uk (a research institute) is not Turing.
+const SITE_TLD = String.raw`(?:com|io|ai|co|net|org|app|dev|tech)`;
+
+/**
+ * A company on `blockedCompanies`: the whole company name, give or take a legal form ("Prolific Machines" and
+ * "The Alan Turing Institute" are other companies) and up to a separator ("Tether / Holepunch – ..."), or the posting's
+ * URL host: the name as the label before a site TLD (`work.mercor.com` for Mercor) or the whole domain (`lemon.io` for
+ * Lemon.io), so "Appen" does not catch happening.com.
+ */
+export function isBlocked(job: Pick<RawJob, 'company' | 'url'>, blocked: string[] = []): boolean {
+  if (!blocked.length) return false;
+  const names = blocked.map((b) => escapeRe(norm(b))).join('|');
+  if (new RegExp(`^(?:${names})${COMPANY_TAIL}${COMPANY_END}`, 'u').test(norm(job.company).trim())) return true;
+  let host = '';
+  try {
+    host = new URL(job.url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return blocked.some((b) => {
+    const name = norm(b).replace(/\s+/g, '');
+    const label = escapeRe(name.replace(/[^\p{L}\p{N}]+/gu, ''));
+    return new RegExp(`(?:^|\\.)${label}\\.${SITE_TLD}$`).test(host) || host === name || host.endsWith(`.${name}`);
+  });
+}
+
+// Postings that screen applicants with an AI interviewer. A company that builds such products names them ("our AI recruiter",
+// "an AI interview platform") without screening its own applicants that way, so product nouns do not count.
+const AI_PRODUCT = String.raw`platform|product|products|tool|tools|software|solution|solutions|company|startup|technology|assistant|agents?|market|space|industry`;
+const AI_INTERVIEW = words(
+  String.raw`ai[- ](?:powered |led |driven |based |conducted )?(?:video |voice )?(?:interviews?|screening interview|screening call)(?! (?:${AI_PRODUCT})(?![\p{L}\p{N}]))|(?:interview|interviewed) (?:by|with) (?:our |an )?ai(?: interviewer| recruiter| agent)?`,
+);
+
+export function hasAiInterview(description: string): boolean {
+  return AI_INTERVIEW.test(norm(description));
+}
+
+/** Whether the location names a country on `blockedCountries`, or one of its aliases, as whole words. */
+export function inBlockedCountry(location: string, countries: BlockedCountry[] = []): boolean {
+  const terms = countries.flatMap((c) => [c.name, ...(c.aliases ?? [])]).map((t) => escapeRe(norm(t)));
+  return terms.length > 0 && words(terms.join('|')).test(norm(location));
+}
+
+/** The config lists `dropReason` checks. */
+export type Blocklists = Pick<Config, 'blockedCompanies' | 'blockedCountries'>;
+
+/**
+ * Why a posting is left out regardless of lane and reach, or null: too old, a blocked company, an AI interview,
+ * a location in a blocked country.
+ */
+export function dropReason(
+  job: Pick<RawJob, 'company' | 'url' | 'description' | 'postedAt' | 'location'>,
+  lists: Blocklists = {},
+  now = Date.now(),
+): 'stale' | 'blocked' | 'ai-interview' | 'blocked-country' | null {
+  if (isStale(job.postedAt, now)) return 'stale';
+  if (isBlocked(job, lists.blockedCompanies?.map((b) => b.name))) return 'blocked';
+  if (hasAiInterview(job.description)) return 'ai-interview';
+  if (inBlockedCountry(job.location, lists.blockedCountries)) return 'blocked-country';
+  return null;
+}
+
+/**
+ * Cheap filter before any model sees a posting: not too old, no blocked company, AI interview or blocked country,
+ * a reachable location and a lane. Easy-lane work that names a language the candidate does not speak is out of reach.
+ */
+export function prefilter(
+  job: RawJob,
+  config: Pick<Config, 'keywords' | 'languages' | 'lanes' | 'excludeTitles' | 'blockedCompanies' | 'blockedCountries'>,
+  now = Date.now(),
+): { lane: Lane; relevance: number } | null {
+  if (dropReason(job, config, now)) return null;
+  if (!keepLocation(job.location, job.remote)) return null;
+  const lane = laneHint(job.title, config, job.source === 'hn' ? job.description.slice(0, 600) : '');
+  if (!lane || (lane === 'easy' && needsOtherLanguage(job.title, config.languages))) return null;
+  return { lane, relevance: relevance(job.title, job.description, config.keywords) };
+}

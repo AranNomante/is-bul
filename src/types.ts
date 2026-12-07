@@ -1,0 +1,89 @@
+export type Lane = 'core' | 'diploma' | 'easy';
+export type SourceName = 'greenhouse' | 'lever' | 'ashby' | 'remotive' | 'remoteok' | 'himalayas' | 'hn' | 'kariyer';
+
+/** A posting as a source adapter returns it, before filtering and storage. */
+export interface RawJob {
+  source: SourceName;
+  externalId: string;
+  company: string;
+  title: string;
+  /** Free text, as the source gives it. */
+  location: string;
+  /** The source's own remote flag, when it has one. */
+  remote: boolean | null;
+  url: string;
+  /** Plain text. */
+  description: string;
+  salary: string | null;
+  /** ISO 8601. */
+  postedAt: string | null;
+}
+
+export interface Company {
+  name: string;
+  ats: 'greenhouse' | 'lever' | 'ashby';
+  token: string;
+  /** Lever boards hosted in the EU. */
+  region?: 'eu';
+}
+
+/** `config.json`: personal and gitignored; `config.example.json` shows the shape. */
+export interface Config {
+  /** The candidate's city; kariyer.net details for postings there are fetched first. */
+  homeCity: string;
+  /** Languages the candidate works in, as English names in lowercase, e.g. "turkish". */
+  languages: string[];
+  /** Job-title terms per lane (regex alternatives, matched as whole words in lowercase); the first lane that matches wins. */
+  lanes: Record<Lane, string[]>;
+  /** Title terms that drop a posting before any lane: seniority or fields the candidate does not want. */
+  excludeTitles: string[];
+  /** Himalayas search queries for remote work open to Turkey, mostly easy-lane. */
+  himalayasQueries: string[];
+  /** Profile keywords; postings that mention them are triaged first. */
+  keywords: string[];
+  /** kariyer.net search paths, one page each; robots.txt allows `/is-ilanlari` with `?kw=`. */
+  kariyerSearches: string[];
+  companies: Company[];
+  /**
+   * Companies whose postings are never stored: AI-interview talent pools, gig platforms, slow talent marketplaces.
+   * `name` is matched as whole words against the company, and against the URL host; `reason` is shown to the owner at setup.
+   */
+  blockedCompanies?: BlockedCompany[];
+  /**
+   * Countries whose postings are never stored, usually because their pay bands sit well below the owner's level.
+   * `name` and each of `aliases` (big cities, regions such as "latam") are matched as whole words against the location.
+   */
+  blockedCountries?: BlockedCountry[];
+  /** How `/apply`, `/tailor` and `/fill` treat application forms. */
+  application?: ApplicationRules;
+  /** Optional: fills the placeholders in tailored CVs and cover letters when `pdf` makes the PDFs. Never sent to an agent. */
+  contact?: Contact;
+}
+
+export interface BlockedCompany {
+  name: string;
+  reason: string;
+}
+
+export interface BlockedCountry {
+  name: string;
+  aliases?: string[];
+  reason: string;
+}
+
+export interface ApplicationRules {
+  /** Skip a posting whose application form asks for a video answer (Record Video, Upload Video). */
+  skipVideoForms?: boolean;
+}
+
+/** An empty string means the owner has none: `pdf` leaves it out without asking for it. */
+export interface Contact {
+  /** Names the PDFs (`Ada-Lovelace-CV.pdf`); the documents take the name from the profile. */
+  name?: string;
+  email?: string;
+  phone?: string;
+  linkedin?: string;
+  github?: string;
+  /** A personal site or portfolio. */
+  website?: string;
+}

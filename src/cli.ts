@@ -1,0 +1,517 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { openDb, ROOT } from './db.ts';
+import { dropReason, prefilter } from './filter.ts';
+import { findBrowser, findPandoc, markdownToPdf } from './pdf.ts';
+import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
+import { sourceTasks } from './sources/index.ts';
+import { dedupeKey } from './text.ts';
+import type { Config, RawJob } from './types.ts';
+
+const USAGE = `is-bul (run from the repository root)
+
+  node src/cli.ts fetch [--only <source key>] [--force]
+      Fetch every source, pre-filter (age, blocked companies, AI interviews, location, lane), store new postings;
+      then delete stored postings not yet acted on that the pre-filter now drops.
+  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--chars 3500] [--out <file>]
+      Untriaged postings as JSON, most relevant first.
+  node src/cli.ts show <id|url> [--out <file>]
+      One posting with its evaluation, as JSON.
+      With --out, pending and show write the JSON to the file and print one line.
+  node src/cli.ts save-evals <file.json>
+      Store evaluations: a JSON array, or one object.
+  node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--json]
+      Evaluated postings, newest first and best score first among equal ages, with each posting's age in days
+      (since first published, or first seen when the source gives no date); --days counts back from the evaluation date.
+  node src/cli.ts status <id> <status> [--note "..."]
+      Track an application. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped.
+  node src/cli.ts stats
+  node src/cli.ts form <id> [--out <file>]
+      The application form's questions as JSON (Greenhouse only; other sources have no public form API).
+  node src/cli.ts pdf <id|folder>
+      cv.md and cover-letter.md of out/<id>/ (or the folder) to <Name>-CV.pdf and <Name>-Cover-Letter.pdf,
+      contact details filled from config.json, leftover brackets and TODOs flagged;
+      prints where to apply and what to send. Needs pandoc and Chrome or Edge.`;
+
+const LANES = ['core', 'diploma', 'easy'];
+const REMOTE = ['eligible', 'not_eligible', 'unclear', 'onsite_tr', 'onsite_abroad'];
+const VERDICTS = ['apply', 'maybe', 'skip'];
+const REQ_STATUSES = ['met', 'partial', 'missing'];
+const STATUSES = ['new', 'evaluated', 'saved', 'applied', 'interview', 'offer', 'rejected', 'skipped'];
+
+/** What the triage and check agents write; see docs/evaluation.md. */
+interface Evaluation {
+  id: string;
+  lane: string;
+  score: number;
+  remote: string;
+  remoteEvidence: string;
+  requirements: unknown[];
+  verdict: string;
+  summary: string;
+}
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+const [command, ...rest] = process.argv.slice(2);
+const { values: opts, positionals: args } = parseArgs({
+  args: rest,
+  allowPositionals: true,
+  options: {
+    only: { type: 'string' },
+    force: { type: 'boolean' },
+    lane: { type: 'string' },
+    limit: { type: 'string' },
+    offset: { type: 'string' },
+    chars: { type: 'string' },
+    out: { type: 'string' },
+    min: { type: 'string' },
+    verdict: { type: 'string' },
+    status: { type: 'string' },
+    days: { type: 'string' },
+    json: { type: 'boolean' },
+    note: { type: 'string' },
+  },
+});
+for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
+  const v = opts[name];
+  if (v !== undefined && !allowed.includes(v)) fail(`--${name} must be one of ${allowed.join('|')}`);
+}
+
+const db = openDb();
+const now = () => new Date().toISOString();
+
+function int(value: string | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n)) fail(`Expected a whole number, got "${value}"`);
+  return n;
+}
+
+function arg(i: number, usage: string): string {
+  const v = args[i];
+  if (!v) fail(`Usage: node src/cli.ts ${usage}`);
+  return v;
+}
+
+function transaction(fn: () => void): void {
+  db.exec('BEGIN');
+  try {
+    fn();
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+type Outcome = { key: string; jobs: RawJob[] } | { key: string; error: string } | { key: string; skipped: true };
+
+function readConfig(): Config {
+  const configPath = join(ROOT, 'config.json');
+  if (!existsSync(configPath)) fail('config.json is missing: run /profile, or copy config.example.json to config.json and fill it in');
+  return JSON.parse(readFileSync(configPath, 'utf8')) as Config;
+}
+
+/**
+ * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder) that the pre-filter now drops:
+ * older than MAX_AGE_DAYS, a blocked company, an AI interview, or a blocked country. They would only cost triage tokens.
+ */
+function removeDropped(config: Config): string {
+  const rows = db
+    .prepare(`SELECT id, company, url, description, location, posted_at FROM jobs WHERE status IN ('new', 'evaluated')`)
+    .all() as unknown as {
+    id: string;
+    company: string;
+    url: string;
+    description: string;
+    location: string;
+    posted_at: string | null;
+  }[];
+  const counts: Record<string, number> = {};
+  const delEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
+  const delJob = db.prepare('DELETE FROM jobs WHERE id = ?');
+  transaction(() => {
+    for (const r of rows) {
+      const reason = dropReason({ ...r, postedAt: r.posted_at }, config);
+      // A tailored posting stays until the owner records what they did with it.
+      if (!reason || existsSync(outFolder(r.id))) continue;
+      delEval.run(r.id);
+      delJob.run(r.id);
+      counts[reason] = (counts[reason] ?? 0) + 1;
+    }
+  });
+  const parts = Object.entries(counts).map(([reason, k]) => `${k} ${reason}`);
+  return parts.length ? ` Removed from the database: ${parts.join(', ')}.` : '';
+}
+
+async function fetchAll(): Promise<void> {
+  const config = readConfig();
+  const lastRun = db.prepare('SELECT last_run FROM fetch_log WHERE source_key = ?');
+  const tasks = sourceTasks(config).filter((t) => !opts.only || t.key === opts.only || t.key.startsWith(`${opts.only}:`));
+  if (!tasks.length) fail(`No source matches "${opts.only}"`);
+
+  const outcomes = await mapLimit(tasks, 6, async (t): Promise<Outcome> => {
+    const last = lastRun.get(t.key) as { last_run: string } | undefined;
+    if (!opts.force && last && Date.now() - Date.parse(last.last_run) < t.minHours * 3_600_000) {
+      return { key: t.key, skipped: true };
+    }
+    try {
+      return { key: t.key, jobs: await t.run() };
+    } catch (e) {
+      return { key: t.key, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+
+  const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
+  const sameElsewhere = db.prepare('SELECT id FROM jobs WHERE dedupe_key = ? AND source != ?');
+  const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
+  // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
+  const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ? WHERE id = ?');
+  const dropEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
+  const insert = db.prepare(`INSERT INTO jobs
+    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const logRun = db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
+    ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run`);
+
+  const ts = now();
+  let added = 0;
+  for (const o of outcomes) {
+    if ('skipped' in o) {
+      console.log(`${o.key}: skipped, fetched less than its interval ago (--force to override)`);
+      continue;
+    }
+    if ('error' in o) {
+      console.log(`${o.key}: ERROR ${o.error}`);
+      continue;
+    }
+    let kept = 0;
+    let fresh = 0;
+    let duplicates = 0;
+    let filled = 0;
+    transaction(() => {
+      for (const job of o.jobs) {
+        const pf = prefilter(job, config);
+        if (!pf) continue;
+        kept++;
+        const id = `${job.source}:${job.externalId}`;
+        const old = stored.get(id) as { description: string; status: string } | undefined;
+        if (old) {
+          touch.run(ts, id);
+          // Only a description that extends the stored one counts as filled in, not an edited one.
+          if (job.description.length > old.description.length && job.description.startsWith(old.description)) {
+            // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
+            const retriage = old.status === 'new' || old.status === 'evaluated';
+            if (retriage) dropEval.run(id);
+            fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, id);
+            filled++;
+          }
+          continue;
+        }
+        const key = dedupeKey(job.company, job.title);
+        const twin = sameElsewhere.get(key, job.source) as { id: string } | undefined;
+        if (twin) {
+          touch.run(ts, twin.id);
+          duplicates++;
+          continue;
+        }
+        insert.run(
+          id,
+          job.source,
+          job.company,
+          job.title,
+          job.location,
+          job.remote === null ? null : Number(job.remote),
+          job.url,
+          job.description,
+          job.salary,
+          job.postedAt,
+          key,
+          pf.lane,
+          pf.relevance,
+          ts,
+          ts,
+        );
+        fresh++;
+      }
+      logRun.run(o.key, ts);
+    });
+    added += fresh;
+    console.log(
+      `${o.key}: ${o.jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}`,
+    );
+  }
+  const removed = removeDropped(config);
+  const { n } = db
+    .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE e.job_id IS NULL AND j.status = 'new'`)
+    .get() as { n: number };
+  console.log(`\n${added} new postings; ${n} waiting for triage.${removed}`);
+}
+
+/** Prints JSON, or with --out writes it to a file and prints one line, so a subagent can read it without it passing through the caller. */
+function emit(data: unknown, note: string): void {
+  const json = JSON.stringify(data, null, 2);
+  if (opts.out) {
+    writeFileSync(opts.out, json);
+    console.log(`${note} -> ${opts.out}`);
+  } else {
+    console.log(json);
+  }
+}
+
+function pending(): void {
+  const chars = int(opts.chars, 3500);
+  const rows = db
+    .prepare(`SELECT j.id, j.company, j.title, j.location, j.lane_hint AS laneHint, j.salary, j.posted_at AS postedAt, j.url, j.description
+      FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
+      WHERE e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1)
+      ORDER BY j.relevance DESC, j.first_seen DESC
+      LIMIT ?2 OFFSET ?3`)
+    .all(opts.lane ?? null, int(opts.limit, 10), int(opts.offset, 0));
+  for (const r of rows) {
+    const d = String(r.description);
+    if (d.length > chars) r.description = `${d.slice(0, chars)} [...]`;
+  }
+  emit(rows, `${rows.length} postings`);
+}
+
+function show(ref: string): void {
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ? OR url = ?').get(ref, ref);
+  if (!job) fail(`No posting with id or URL ${ref}`);
+  const evaluation = db.prepare('SELECT * FROM evaluations WHERE job_id = ?').get(String(job.id));
+  if (evaluation) evaluation.requirements = JSON.parse(String(evaluation.requirements));
+  emit({ ...job, evaluation: evaluation ?? null }, `${job.company} - ${job.title}`);
+}
+
+function validate(v: unknown): string | null {
+  if (!v || typeof v !== 'object') return 'not an object';
+  const e = v as Record<string, unknown>;
+  if (typeof e.id !== 'string') return 'id must be a string';
+  if (!LANES.includes(e.lane as string)) return `lane must be ${LANES.join('|')}`;
+  if (typeof e.score !== 'number' || !Number.isInteger(e.score) || e.score < 0 || e.score > 100) {
+    return 'score must be a whole number from 0 to 100';
+  }
+  if (!REMOTE.includes(e.remote as string)) return `remote must be ${REMOTE.join('|')}`;
+  if (typeof e.remoteEvidence !== 'string') return 'remoteEvidence must be a string';
+  if (!VERDICTS.includes(e.verdict as string)) return `verdict must be ${VERDICTS.join('|')}`;
+  if (typeof e.summary !== 'string' || !e.summary.trim()) return 'summary must be a non-empty string';
+  if (!Array.isArray(e.requirements) || e.requirements.length === 0) return 'requirements must be a non-empty array';
+  for (const r of e.requirements as Record<string, unknown>[]) {
+    if (typeof r?.req !== 'string' || !REQ_STATUSES.includes(r.status as string) || typeof r.critical !== 'boolean' || typeof r.note !== 'string') {
+      return 'every requirement needs req (string), status (met|partial|missing), critical (boolean) and note (string)';
+    }
+  }
+  return null;
+}
+
+function saveEvals(file: string): void {
+  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+  const exists = db.prepare('SELECT 1 FROM jobs WHERE id = ?');
+  const upsert = db.prepare(`INSERT INTO evaluations
+    (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (job_id) DO UPDATE SET lane = excluded.lane, score = excluded.score, remote = excluded.remote,
+      remote_evidence = excluded.remote_evidence, requirements = excluded.requirements, verdict = excluded.verdict,
+      summary = excluded.summary, evaluated_at = excluded.evaluated_at`);
+  const markEvaluated = db.prepare(`UPDATE jobs SET status = 'evaluated' WHERE id = ? AND status = 'new'`);
+  const errors: string[] = [];
+  let saved = 0;
+  const ts = now();
+  transaction(() => {
+    items.forEach((item, i) => {
+      const problem = validate(item);
+      const label = `#${i} ${typeof (item as { id?: unknown })?.id === 'string' ? (item as { id: string }).id : ''}`;
+      if (problem) {
+        errors.push(`${label}: ${problem}`);
+        return;
+      }
+      const e = item as Evaluation;
+      if (!exists.get(e.id)) {
+        errors.push(`${label}: no such posting`);
+        return;
+      }
+      upsert.run(e.id, e.lane, e.score, e.remote, e.remoteEvidence, JSON.stringify(e.requirements), e.verdict, e.summary, ts);
+      markEvaluated.run(e.id);
+      saved++;
+    });
+  });
+  console.log(`${saved} evaluation(s) saved.`);
+  if (errors.length) {
+    console.error(`${errors.length} rejected:\n${errors.join('\n')}`);
+    process.exitCode = 1;
+  }
+}
+
+interface ListRow {
+  id: string;
+  company: string;
+  title: string;
+  url: string;
+  status: string;
+  lane: string;
+  score: number;
+  remote: string;
+  verdict: string;
+  summary: string;
+  /** First published, or first seen here when the source gives no date. */
+  posted: string;
+  /** Days since `posted`. */
+  age_days: number;
+}
+
+function list(): void {
+  const since = opts.days ? new Date(Date.now() - int(opts.days, 0) * 86_400_000).toISOString() : '';
+  // Newest posting first, since most hiring happens in a posting's first weeks; equal ages: the higher score first.
+  const rows = (
+    db
+      .prepare(`SELECT j.id, j.company, j.title, j.url, j.status, e.lane, e.score, e.remote, e.verdict, e.summary,
+          COALESCE(j.posted_at, j.first_seen) AS posted
+        FROM jobs j JOIN evaluations e ON e.job_id = j.id
+        WHERE (?1 IS NULL OR e.lane = ?1) AND e.score >= ?2 AND (?3 IS NULL OR e.verdict = ?3)
+          AND (?4 IS NULL OR j.status = ?4) AND e.evaluated_at >= ?5
+        ORDER BY posted DESC, e.score DESC
+        LIMIT ?6`)
+      .all(opts.lane ?? null, int(opts.min, 0), opts.verdict ?? null, opts.status ?? null, since, int(opts.limit, 30)) as unknown as Omit<ListRow, 'age_days'>[]
+  ).map((r) => ({ ...r, age_days: Math.max(0, Math.floor((Date.now() - Date.parse(r.posted)) / 86_400_000)) }));
+  if (opts.json) {
+    console.log(JSON.stringify(rows, null, 2));
+    return;
+  }
+  if (!rows.length) {
+    console.log('No evaluated postings match.');
+    return;
+  }
+  for (const r of rows) {
+    console.log(`${String(r.score).padStart(3)} ${r.verdict.padEnd(5)} ${r.lane.padEnd(8)} ${r.remote.padEnd(13)} ${`${r.age_days}d`.padStart(4)} ${r.company} - ${r.title}`);
+    console.log(`    ${r.summary}`);
+    console.log(`    ${r.url}  [${r.id}] ${r.status}`);
+  }
+}
+
+function setStatus(id: string, status: string): void {
+  if (!STATUSES.includes(status)) fail(`Status must be one of ${STATUSES.join('|')}`);
+  const note = opts.note ? `${now().slice(0, 10)} ${status}: ${opts.note}\n` : '';
+  const { changes } = db.prepare('UPDATE jobs SET status = ?, notes = notes || ? WHERE id = ?').run(status, note, id);
+  if (!changes) fail(`No posting with id ${id}`);
+  console.log(`${id} -> ${status}`);
+}
+
+function stats(): void {
+  const q = (sql: string) => db.prepare(sql).all();
+  console.log(
+    JSON.stringify(
+      {
+        bySource: q('SELECT source, COUNT(*) AS n FROM jobs GROUP BY source ORDER BY n DESC'),
+        byStatus: q('SELECT status, COUNT(*) AS n FROM jobs GROUP BY status ORDER BY n DESC'),
+        pendingByLane: q(`SELECT j.lane_hint AS lane, COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
+          WHERE e.job_id IS NULL AND j.status = 'new' GROUP BY j.lane_hint`),
+        verdictsByLane: q('SELECT lane, verdict, COUNT(*) AS n FROM evaluations GROUP BY lane, verdict ORDER BY lane, verdict'),
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+/** Folder for a stored posting: `out/<id>/`, with `:` replaced (Windows paths cannot hold it). */
+function outFolder(id: string): string {
+  return join(ROOT, 'out', id.replaceAll(':', '_'));
+}
+
+async function form(id: string): Promise<void> {
+  const job = db.prepare('SELECT id, source, company, title, url FROM jobs WHERE id = ?').get(id) as
+    | { id: string; source: string; company: string; title: string; url: string }
+    | undefined;
+  if (!job) fail(`No posting with id ${id}`);
+  const [, token, jobId] = job.id.split(':');
+  if (job.source !== 'greenhouse' || !token || !jobId) {
+    console.log(`No form API for ${job.source}; read the form in the browser: ${job.url}`);
+    return;
+  }
+  const questions = await fetchGreenhouseQuestions(token, jobId);
+  emit({ id: job.id, company: job.company, title: job.title, url: job.url, from: 'Greenhouse Job Board API', questions }, `${job.company} - ${job.title}: ${questions.length} questions`);
+}
+
+function pdf(ref: string): void {
+  const job = db.prepare('SELECT id, company, title, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
+    | { id: string; company: string; title: string; url: string; status: string }
+    | undefined;
+  const folder = job ? outFolder(job.id) : ref;
+  if (!existsSync(join(folder, 'cv.md'))) fail(`No cv.md in ${folder}: run /tailor first`);
+  const pandoc = findPandoc();
+  const browser = findBrowser();
+  if (!pandoc) fail('pandoc not found: install it (https://pandoc.org/installing.html), or paste the Markdown into Google Docs and download it as PDF');
+  if (!browser) fail('No Chrome or Edge found to print the PDF: install one, or paste the Markdown into Google Docs and download it as PDF');
+  const tmp = join(ROOT, 'data', 'tmp');
+  mkdirSync(tmp, { recursive: true });
+  const { contact } = readConfig();
+  const missing = new Set<string>();
+  const files: string[] = [];
+  const warnings: string[] = [];
+  for (const name of ['cv', 'cover-letter'] as const) {
+    if (!existsSync(join(folder, `${name}.md`))) continue;
+    const out = markdownToPdf(folder, name, contact, tmp, { pandoc, browser });
+    out.missing.forEach((m) => missing.add(m));
+    if (out.leftovers.length) warnings.push(`${name}.md still holds ${out.leftovers.join(', ')}: fix it before sending, then run pdf again`);
+    files.push(out.pdf);
+  }
+  if (job) console.log(`${job.company} - ${job.title}\nApply at: ${job.url}`);
+  console.log(`Send:\n${files.map((f) => `  ${f}`).join('\n')}`);
+  if (!existsSync(join(folder, 'cover-letter.md'))) console.log('No cover letter: the form does not ask for one');
+  if (existsSync(join(folder, 'form.md'))) console.log(`Form answers: ${join(folder, 'form.md')}`);
+  console.log(`Read before sending: ${join(folder, 'notes.md')}`);
+  warnings.forEach((w) => console.log(`WARNING: ${w}`));
+  if (missing.size) console.log(`Left out, not in config.json "contact": ${[...missing].join(' ')}. Add them there and run pdf again to include them`);
+  if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) console.log(`After applying: node src/cli.ts status ${job.id} applied`);
+}
+
+switch (command) {
+  case 'fetch':
+    await fetchAll();
+    break;
+  case 'pending':
+    pending();
+    break;
+  case 'show':
+    show(arg(0, 'show <id|url>'));
+    break;
+  case 'save-evals':
+    saveEvals(arg(0, 'save-evals <file.json>'));
+    break;
+  case 'list':
+    list();
+    break;
+  case 'status':
+    setStatus(arg(0, 'status <id> <status>'), arg(1, 'status <id> <status>'));
+    break;
+  case 'stats':
+    stats();
+    break;
+  case 'form':
+    await form(arg(0, 'form <id>'));
+    break;
+  case 'pdf':
+    pdf(arg(0, 'pdf <id|folder>'));
+    break;
+  default:
+    console.log(USAGE);
+}

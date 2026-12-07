@@ -1,0 +1,61 @@
+import { getJson } from '../http.ts';
+import { htmlToText } from '../text.ts';
+import type { Config, RawJob } from '../types.ts';
+
+interface HimalayasJob {
+  title: string;
+  companyName: string;
+  companySlug: string;
+  guid: string;
+  applicationLink: string;
+  /** Empty means worldwide. */
+  locationRestrictions?: string[];
+  description?: string;
+  minSalary?: number | null;
+  maxSalary?: number | null;
+  currency?: string | null;
+  salaryPeriod?: string | null;
+  /** Seconds since 1970. */
+  pubDate?: number;
+}
+
+// Searches from config.json's `himalayasQueries`, at most MAX_QUERIES (the terms allow light, keyless use).
+// The board has over 100,000 postings, so it is searched rather than read whole.
+const MAX_QUERIES = 6;
+const PAGES = 3;
+const PAGE_SIZE = 20;
+
+/** Some postings list every country they accept; naming them all would only fill the triage prompt. */
+function location(countries: string[]): string {
+  if (!countries.length) return 'Worldwide';
+  const turkey = countries.find((c) => /^(turkey|türkiye)$/i.test(c));
+  return turkey && countries.length > 5 ? `${turkey} and ${countries.length - 1} other countries` : countries.join(' / ');
+}
+
+// Public API: https://himalayas.app/docs/remote-jobs-api
+// Terms: apply through applicationLink unchanged, name Himalayas as the source, pass the jobs on to no other board.
+export async function fetchHimalayas(config: Config): Promise<RawJob[]> {
+  const jobs = new Map<string, HimalayasJob>();
+  for (const q of config.himalayasQueries.slice(0, MAX_QUERIES)) {
+    for (let page = 1; page <= PAGES; page++) {
+      // country=TR keeps postings open to Turkey, worldwide ones included.
+      const data = await getJson<{ jobs: HimalayasJob[] }>(
+        `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=TR&sort=recent&page=${page}`,
+      );
+      for (const j of data.jobs) jobs.set(j.guid, j);
+      if (data.jobs.length < PAGE_SIZE) break;
+    }
+  }
+  return [...jobs.values()].map((j) => ({
+    source: 'himalayas',
+    externalId: `${j.companySlug}:${j.guid.split('/').pop()}`,
+    company: j.companyName.trim(),
+    title: j.title.trim(),
+    location: location(j.locationRestrictions ?? []),
+    remote: true,
+    url: j.applicationLink,
+    description: htmlToText(j.description ?? ''),
+    salary: j.minSalary ? `${j.minSalary}-${j.maxSalary ?? ''} ${j.currency ?? ''} ${j.salaryPeriod ?? ''}`.trim() : null,
+    postedAt: j.pubDate ? new Date(j.pubDate * 1000).toISOString() : null,
+  }));
+}
