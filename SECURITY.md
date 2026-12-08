@@ -1,0 +1,32 @@
+# Security policy
+
+## Supported versions
+
+is-bul has no maintenance branches: fixes go into `main` and the next release, so only the latest release and `main` get them.
+
+## Reporting a vulnerability
+
+Please do not open a public issue for a security problem. Report it privately with [Report a vulnerability](https://github.com/AranNomante/is-bul/security/advisories/new) on the repository's Security tab. Include what you found, how to reproduce it and what an attacker could do with it.
+
+One person maintains is-bul in their spare time, so replies are best effort. Please keep the details private until a fix is out; the advisory is then published, with credit if you want it.
+
+## Scope
+
+is-bul runs on the user's own computer, inside Claude Code. Everything it reads from outside is untrusted: job postings (title, company, description, links) and the pages it opens while preparing an application, such as application forms and company websites. It makes these promises to its user:
+
+- It never sends an application, submits a form or uploads a file. The user does.
+- `/fill` types only values the user approved, and only into forms on the hosted pages of Greenhouse, Ashby, Lever and Recruitee.
+- The CV, profile, preferences, contact details, database and generated files stay on the user's computer and out of git. Apart from forms filled with `/fill`, they go to no one but Claude, through Claude Code. Job sites see only the searches and company boards in `config.json`.
+
+Please report:
+
+- A posting or page that makes is-bul break one of these promises, for example through prompt injection.
+- Code that runs, or files written outside the repository folder, because of fetched data.
+- Markup or script from a posting that runs when the PDFs are made.
+
+Out of scope:
+
+- Bugs in Claude Code, Node.js, pandoc, the browser or the job sites themselves: report them there.
+- Attacks that need control of the user's computer or Claude account first.
+- Scanner findings without a working attack, such as CodeQL's `js/incomplete-multi-character-sanitization` on `htmlToText` in `src/text.ts`: its output is plain text and never goes into HTML.
+- Wrong scores or verdicts, and fake or misleading postings: open a normal issue. A company can go on the `blockedCompanies` starter list in `config.example.json`.
