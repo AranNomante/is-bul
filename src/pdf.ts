@@ -44,6 +44,16 @@ export function leftovers(text: string): string[] {
   return [...new Set(found)];
 }
 
+/** Page count from a PDF's page tree (`/Type /Pages ... /Count n`); null when the tree is hidden in a compressed object stream. */
+export function pdfPages(bytes: Buffer): number | null {
+  let pages: number | null = null;
+  for (const [, body] of bytes.toString('latin1').matchAll(/\bobj\b([\s\S]*?)\bendobj\b/g)) {
+    const count = /\/Type\s*\/Pages\b/.test(body) ? body.match(/\/Count\s+(\d+)/) : null;
+    if (count) pages = Math.max(pages ?? 0, Number(count[1]));
+  }
+  return pages;
+}
+
 /** `Ada-Lovelace-CV.pdf` rather than `cv.pdf`: recruiters and ATSs see the file name. ASCII only, for older ATSs. */
 export function pdfName(name: string | undefined, kind: 'cv' | 'cover-letter'): string {
   const suffix = kind === 'cv' ? 'CV' : 'Cover-Letter';
