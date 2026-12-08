@@ -14,7 +14,7 @@ A local CLI plus Claude Code skills and subagents, built for the owner's own job
 - `/tailor <id | url | pasted text>`: tailored CV, cover letter, gap notes and suggested answers to the application form for one posting, as Markdown and PDF in `out/<job>/` (`cv-tailor` subagent). It reads the form from the Greenhouse API, or in the built-in browser for other sources, and offers `/fill`.
 - `/fill <id>`: fills a tailored posting's form in the built-in browser with `form.md`'s answers and `contact`, after the owner approves the values; never submits, never uploads files, leaves owner-decides items, statements, demographics and IDs alone.
 - `/profile [cv.pdf]`: build or update `profile/profile.md` from the CV, `tercihler.md` from the owner's answers, and `config.json`.
-- CLI, `node src/cli.ts` (no arguments prints help): `fetch`, `pending`, `show`, `save-evals`, `list`, `status <id> <status>`, `stats`, `form <id>` (a Greenhouse posting's application questions), `pdf <id>` (tailored CV and cover letter to PDF, with where to apply).
+- CLI, `node src/cli.ts` (no arguments prints help): `fetch`, `pending`, `show`, `save-evals`, `list`, `status <id> <status>`, `stats`, `form <id>` (a Greenhouse posting's application questions), `pdf <id>` (tailored CV and cover letter to PDF, and `email.md` to `email.txt` for an email application, with where to apply).
 - `npm test`, `npm run typecheck`.
 
 ## Layout
@@ -57,6 +57,7 @@ A local CLI plus Claude Code skills and subagents, built for the owner's own job
   - Terms (Genel Koşullar): copying is allowed for your own, non-commercial use; republishing elsewhere and copying the database are forbidden. There is no clause on automated access.
   - Limits: a PerimeterX bot check answers 403 with a captcha after about 95 requests in an hour. So a run fetches 6 list pages plus at most 15 detail pages, 3 s apart, for new postings that pass the pre-filter first, then for stored postings that still have card text only (`fetch` fills those in), and stops at the first error. `minHours` is 12. Never solve or bypass the captcha; if it shows up, wait.
   - Real risk for personal use is low. A commercial product would run into the terms and the database right (FSEK article 80).
+  - Applying (decided 2026-12-08): by email to the company, not through kariyer.net, whose apply flow needs a login and attaches the wrong one of the owner's uploaded CVs. `/apply` and `/tailor` start a `company-contact` agent (Haiku) that finds the company's own site and an address printed there (careers or HR first, then general, then support; never guessed, never an employee's own); `cv-tailor` then writes `email.md`, and `pdf` fills the contact details into `email.txt`, which the owner sends from their own mail. Without an address the owner applies on kariyer.net.
 - LinkedIn: no adapter (checked 2026-12-07).
   - robots.txt: `User-agent: *` gets `Disallow: /`, with a notice that automated access needs LinkedIn's permission; even whitelisted search engines may not use `/jobs-guest/` or `/jobs?runSearch`.
   - User Agreement: the "Don'ts" list bans software, scripts and crawlers that scrape or copy the Services, and bypassing access controls or use limits.
@@ -82,6 +83,7 @@ The tool's own work. Agent and skill frontmatter sets these, so they apply autom
 | Detailed requirement check | `job-checker` agent | Sonnet 5.5 | high | Few postings; the judgment decides applications. |
 | Run `/check` | `check` skill | Sonnet 5.5 | low | One command, one agent, relay the report. |
 | Build or update the profile | `profile` skill | Opus 5.5 | high | Rare, and every evaluation trusts it. |
+| Find a kariyer.net company's site and application email | `company-contact` agent | Haiku 5.5 | medium | A lookup with strict rules; the owner sees the address and its source before sending. |
 | Tailored CV and cover letter | `cv-tailor` agent | Opus 5.5 | high | Employers read it; one per application. |
 | Run `/tailor` | `tailor` skill | Sonnet 5.5 | low | One command, one agent, relay the report. |
 | Fill an application form | `fill` skill | Sonnet 5.5 | medium | Browser work on one form; the owner approves the values first and reviews every field before submitting. |

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
-import { findBrowser, findPandoc, markdownToPdf } from './pdf.ts';
+import { fillContact, findBrowser, findPandoc, markdownToPdf } from './pdf.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { dedupeKey } from './text.ts';
@@ -32,7 +32,7 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts pdf <id|folder>
       cv.md and cover-letter.md of out/<id>/ (or the folder) to <Name>-CV.pdf and <Name>-Cover-Letter.pdf,
       contact details filled from config.json, leftover brackets and TODOs flagged;
-      prints where to apply and what to send. Needs pandoc and Chrome or Edge.`;
+      email.md, if there, to email.txt with the same contact details; prints where to apply and what to send. Needs pandoc and Chrome or Edge.`;
 
 const LANES = ['core', 'diploma', 'easy'];
 const REMOTE = ['eligible', 'not_eligible', 'unclear', 'onsite_tr', 'onsite_abroad'];
@@ -478,6 +478,13 @@ function pdf(ref: string): void {
   console.log(`Send:\n${files.map((f) => `  ${f}`).join('\n')}`);
   if (!existsSync(join(folder, 'cover-letter.md'))) console.log('No cover letter: the form does not ask for one');
   if (existsSync(join(folder, 'form.md'))) console.log(`Form answers: ${join(folder, 'form.md')}`);
+  if (existsSync(join(folder, 'email.md'))) {
+    // An application by email (kariyer.net postings): the same placeholders, filled into a copy the owner sends from their own mail.
+    const { text, missing: left } = fillContact(readFileSync(join(folder, 'email.md'), 'utf8'), contact);
+    left.forEach((m) => missing.add(m));
+    writeFileSync(join(folder, 'email.txt'), text);
+    console.log(`Email to send from your own mail: ${join(folder, 'email.txt')}`);
+  }
   console.log(`Read before sending: ${join(folder, 'notes.md')}`);
   warnings.forEach((w) => console.log(`WARNING: ${w}`));
   if (missing.size) console.log(`Left out, not in config.json "contact": ${[...missing].join(' ')}. Add them there and run pdf again to include them`);
