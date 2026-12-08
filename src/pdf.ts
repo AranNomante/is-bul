@@ -44,7 +44,6 @@ export function leftovers(text: string): string[] {
   return [...new Set(found)];
 }
 
-/** `Ada-Lovelace-CV.pdf` rather than `cv.pdf`: recruiters and ATSs see the file name. ASCII only, for older ATSs. */
 /** Page count from a PDF's page tree (`/Type /Pages ... /Count n`); null when the tree is hidden in a compressed object stream. */
 export function pdfPages(bytes: Buffer): number | null {
   let pages: number | null = null;
@@ -55,6 +54,7 @@ export function pdfPages(bytes: Buffer): number | null {
   return pages;
 }
 
+/** `Ada-Lovelace-CV.pdf` rather than `cv.pdf`: recruiters and ATSs see the file name. ASCII only, for older ATSs. */
 export function pdfName(name: string | undefined, kind: 'cv' | 'cover-letter'): string {
   const suffix = kind === 'cv' ? 'CV' : 'Cover-Letter';
   if (!name?.trim()) return `${kind}.pdf`;

@@ -4,51 +4,125 @@
 
 ## English
 
-> You can ask Claude to install it for you: open this folder in [Claude Code](https://claude.com/claude-code) and ask it to install and set up is-bul.
+is-bul finds jobs that fit your CV, in Turkey or remote from Turkey, and gets your applications ready. It collects postings from job boards, scores them against your CV, checks the requirements of the ones you pick, and writes a CV and cover letter tailored to each one. It runs on your own computer, inside [Claude Code](https://claude.com/claude-code). You choose at every step, and you send every application yourself.
 
-A local job-search tool for people looking for work in or from Turkey. It fetches postings from public job sources, filters them cheaply, has Claude Code agents score the rest against your CV, checks a posting's requirements in detail, writes a tailored CV and cover letter, and tracks your applications.
+> **Shortcut:** clone the repository, open the folder in Claude Code and ask it to install and set up is-bul.
 
-Everything runs on your machine. The LLM work runs through [Claude Code](https://claude.com/claude-code) skills and subagents, so there is no API key and no SDK dependency.
+### How it works
 
-### Requirements
+Type `/apply` in Claude Code. It walks you through one round:
 
-- Node.js 24 or newer (developed on 26; it runs the TypeScript directly, no build step).
-- Claude Code, for the `/apply`, `/scan`, `/check`, `/tailor` and `/profile` commands.
-- `pdftotext`, to read the CV PDF: Git for Windows ships it; on macOS or Linux install poppler (`brew install poppler`, `apt install poppler-utils`).
-- Optional, to turn the tailored CV and cover letter into PDF: [pandoc](https://pandoc.org/installing.html) (`winget install JohnMacFarlane.Pandoc`, `brew install pandoc`, `apt install pandoc`) and a Chromium-based browser (Chrome or Edge) to print its HTML. Without them, paste the Markdown into Google Docs and download it as PDF.
-- Optional: the Claude desktop app, whose built-in browser reads Ashby and Lever application forms so `/tailor` can suggest answers. Elsewhere, paste the form's questions when asked, or go on without them.
+1. **Find.** It fetches new postings, drops those that cannot fit (too old, a blocked company, a place you cannot work from, and so on) and scores the rest against your CV from 0 to 100. You get a table of the best matches.
+2. **Check.** You pick the ones you like. It goes through each posting's requirements and tells you which you meet, which you partly meet and which you miss.
+3. **Tailor.** You pick again. For each posting it writes a CV, a cover letter, notes for you and suggested answers to the application form, as Markdown and PDF, and tells you where to apply.
+4. **Apply.** You read the files and send the application yourself. Say which ones you sent, and it marks them as applied so they do not come back.
+
+It waits for your answer before every step and never sends anything itself.
 
 ### Setup
 
-```sh
-npm install          # dev tools only: typescript and @types/node
-```
+You need:
 
-Then open the folder in Claude Code and run `/profile path/to/cv.pdf`. It builds `profile/profile.md` from your CV, asks about your search preferences and writes them to `tercihler.md`, and creates `config.json` (its shape is in `config.example.json`). Check `contact` in `config.json`: the PDFs take your email, phone, LinkedIn, GitHub and website from there; what is missing is left out of the PDF, and `/tailor` asks you for it.
+- [Node.js](https://nodejs.org) 24 or newer. Nothing to install with npm: is-bul has no runtime dependencies.
+- [Claude Code](https://claude.com/claude-code), with a Claude subscription or an Anthropic API account. The desktop app is best: its built-in browser reads application forms and fills them in.
+- `pdftotext`, to read your CV. Git for Windows ships it; on macOS or Linux install poppler (`brew install poppler`, `apt install poppler-utils`).
+- For the PDFs: [pandoc](https://pandoc.org/installing.html) (`winget install JohnMacFarlane.Pandoc`, `brew install pandoc`, `apt install pandoc`) and Chrome, Edge or Chromium. Without them you get the Markdown files only (see Troubleshooting below).
 
-Run the commands in a session on Sonnet 5.5 or stronger, at medium effort or higher: the agents pick their own models, but `/apply` continues on the session's model after each stop.
+Then:
 
-### Usage
+1. Get the code: `git clone https://github.com/AranNomante/is-bul.git`
+2. Open the `is-bul` folder in Claude Code.
+3. Run `/profile path/to/your-cv.pdf`. It reads your CV and asks what you are looking for: roles, cities, remote work, a salary floor and the like. It writes `profile/profile.md` (the facts from your CV), `tercihler.md` (your preferences) and `config.json` (settings, including your contact details for the PDFs).
+4. In the app's model menu, pick **Sonnet 5.5** at **medium** effort. Each step's agent brings its own model, so a stronger session model only costs more.
+5. Run `/apply`.
+
+### Lanes
+
+is-bul sorts jobs into three lanes:
+
+| Lane | What it looks for |
+|---|---|
+| `core` | Your target roles at your level, on your main skills. |
+| `diploma` | Other work your degrees qualify you for, career changes included. |
+| `easy` | Remote work that truly needs no experience, such as support, language or data work. |
+
+`/apply core` runs one lane; `/apply` runs all three. `/profile` picks the job-title words of each lane from your CV and answers; you can change them in `config.json`.
+
+### Commands
 
 In Claude Code:
 
-- `/apply [core|diploma|easy] [max]`: a whole round in one command: scan, then check and tailor the postings you pick. It asks before each step and never sends an application itself.
-- `/scan [core|diploma|easy] [max]`: fetch every source, triage new postings, show the best matches.
-- `/check <id | url | pasted text>`: detailed requirement check of one posting.
-- `/tailor <id | url | pasted text>`: tailored CV, cover letter, gap notes and suggested answers to the application form in `out/<job>/`, as Markdown and PDF, with where to apply. It reads the form (Greenhouse API, or the built-in browser for other sources) and never sends it.
-- `/fill <id>`: fills a tailored Greenhouse, Ashby, Lever or Recruitee form (for postings from HN and similar sources, the form their apply link leads to) in the Claude desktop app's built-in browser, after you approve the values. You review it, upload the PDFs and submit; it never submits, and leaves legal statements, salary, work authorization and demographic questions to you.
-- `/profile [cv.pdf]`: build or update the profile, preferences and config.
+| Command | What it does |
+|---|---|
+| `/apply [lane] [max]` | A whole round, as above. `max` caps how many new postings it scores (default 100). |
+| `/scan [lane] [max]` | Only the first step: fetch, score and show the best matches. |
+| `/check <posting>` | Requirement check of one posting. |
+| `/tailor <posting>` | CV, cover letter, notes and form answers for one posting. |
+| `/fill <id>` | Fills a tailored posting's application form in the desktop app's built-in browser, after you approve the values. You check it, upload the PDFs and submit. |
+| `/profile [cv.pdf]` | First setup, or an update when your CV or preferences change. |
 
-The CLI on its own (`node src/cli.ts` prints help): `fetch`, `pending`, `show`, `save-evals`, `list`, `status <id> <status>`, `stats`, `form <id>` (a Greenhouse posting's application questions), `pdf <id>` (tailored CV and cover letter to PDF, with where to apply).
+A `<posting>` is the id from the last column of is-bul's tables (such as `greenhouse:acme:1234`), a link, or the posting's text pasted in.
 
-```sh
-npm test
-npm run typecheck
-```
+### What you get
 
-### What is left out
+For each tailored posting, a folder `out/<id>/` (every `:` in the id becomes `_`):
 
-Before any model sees a posting, `fetch` drops postings first published more than 60 days ago (mostly evergreen or ghost listings), companies on `blockedCompanies` in `config.json` (AI-interview talent pools, AI-training gig platforms and slow talent marketplaces, each with its reason; `/profile` shows the starter list at setup so you can keep, drop or add companies), postings that screen applicants with an AI interview, places not reachable from Turkey, and titles outside your lanes. Stored postings you have not acted on are deleted when they start to match these rules.
+| File | What it is |
+|---|---|
+| `<Name>-CV.pdf` (from `cv.md`) | Your CV, reordered and reworded for this posting. No made-up claims: only facts from your CV and what you told `/profile`. At most two pages. |
+| `<Name>-Cover-Letter.pdf` (from `cover-letter.md`) | 250 to 400 words. Left out when the form has no place for one. |
+| `notes.md` | For you only: which requirements you meet, how the gaps were handled, and what to check before sending. |
+| `form.md` | Suggested answers to the application form, when there is one. Questions only you can answer say `OWNER DECIDES`. |
+| `email.txt` | For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first), to send from your own mail. Without an address you apply on kariyer.net. |
+
+Changed the Markdown? Run `node src/cli.ts pdf <id>` to rebuild the PDFs.
+
+### Scores, verdicts and statuses
+
+- **Score**, 0 to 100: how good a use of your time an application is. One missing critical requirement caps it at 60, two or more at 40.
+- **Verdict**: `apply` (70 or more, and you can work there), `maybe` (45 to 69, or unclear) or `skip`.
+- **Status**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected` or `skipped`. `/apply` sets `applied`, `saved` and `skipped` from your answers; record later news with `node src/cli.ts status <id> interview` (or `offer`, `rejected`).
+
+### What it costs
+
+Fetching, filtering and tracking use no model. Each other step runs on the model it needs. At Claude API prices (December 2026):
+
+| Step | Model | About |
+|---|---|---|
+| Score 10 new postings | Haiku 5.5 | $0.01–0.02 |
+| Check one posting | Sonnet 5.5 | $0.12–0.18 |
+| Tailor one application | Opus 5.5 | $0.40–0.50 |
+
+The session that runs the round costs about as much again: a round that scored 47 postings, checked 4 and tailored 2 came to about $3 in all. On a Claude subscription this counts toward your usage limits instead.
+
+### Settings
+
+- `tercihler.md` (Turkish for "preferences"): what you want, in plain words. The agents read it. Edit it, or run `/profile` again.
+- `profile/profile.md`: the facts every check and CV relies on. Run `/profile new-cv.pdf` when your CV changes.
+- `config.json`: what the code reads: your contact details for the PDFs, the lane words, search keywords, the companies to watch on Greenhouse, Lever and Ashby, the companies and countries to block, and `application.skipVideoForms` (skip postings that ask for a video answer). `config.example.json` shows its shape.
+
+### What is filtered out first
+
+Before any model sees a posting, is-bul drops:
+
+- postings first published more than 60 days ago (mostly evergreen or ghost listings);
+- companies on `blockedCompanies`: AI-interview talent pools, AI-training gig platforms and slow talent marketplaces, each with its reason (`/profile` shows the starter list so you can keep, drop or add companies);
+- places on `blockedCountries`, which `/profile` proposes from the regions whose pay sits well below your level;
+- postings that screen applicants with an AI interview;
+- postings whose location rules out working from Turkey;
+- titles outside your lanes, and easy-lane jobs for a language you do not speak.
+
+Stored postings you have not acted on are deleted when they start to match these rules.
+
+### Troubleshooting
+
+- **A source says "skipped".** It was fetched recently: every source has a minimum interval. `node src/cli.ts fetch --force` ignores it for one run; use it sparingly.
+- **kariyer.net answers 403 or shows a captcha.** That is its bot check. Wait a few hours and try again; never solve or get around it.
+- **A page shows a bot check in the built-in browser** (Himalayas pages often do). Open the link yourself. is-bul does not get around it, so it writes the CV without seeing the form; paste the form's questions if you want answers.
+- **No PDF.** Install pandoc and Chrome, Edge or Chromium. Or paste the Markdown into Google Docs (Edit > Paste from Markdown) and download it as PDF.
+- **"the CV runs to 3 pages".** Shorten `cv.md`, then run `node src/cli.ts pdf <id>` again.
+- **"Left out, not in config.json contact".** Add the detail to `contact` in `config.json` (an empty string for one you do not have) and run `pdf` again.
+- **No LinkedIn?** LinkedIn's robots.txt and User Agreement do not allow crawlers, and its job search answers automated requests with a bot check, so is-bul has no LinkedIn source.
 
 ### Sources
 
@@ -62,6 +136,16 @@ This tool is meant for personal, low-volume use. Do not republish fetched postin
 
 Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to Claude through Claude Code. The contact details in `config.json` go into the PDFs, and to Claude only when `/fill` types them into a form you approved; never to a subagent.
 
+### For developers
+
+```sh
+npm install          # dev tools only: typescript and @types/node
+npm test
+npm run typecheck
+```
+
+Node runs the TypeScript directly; there is no build step. `node src/cli.ts` with no arguments lists the CLI commands. `CLAUDE.md` covers the layout, rules and model choices, and `docs/evaluation.md` the scoring rubric.
+
 ### License
 
 Copyright (C) 2026 Altuğ Ceylan
@@ -70,51 +154,125 @@ is-bul is free software: you can redistribute it and/or modify it under the term
 
 ## Türkçe
 
-> Kurulumu Claude'a yaptırabilirsin: bu klasörü [Claude Code](https://claude.com/claude-code)'da aç ve is-bul'u kurup ayarlamasını iste.
+is-bul, CV'ne uyan işleri Türkiye'de ya da Türkiye'den uzaktan bulur ve başvurularını hazırlar. İş panolarından ilanları toplar, CV'ne göre puanlar, seçtiklerinin şartlarını kontrol eder ve her biri için o ilana özel bir CV ile ön yazı yazar. Kendi bilgisayarında, [Claude Code](https://claude.com/claude-code) içinde çalışır. Her adımda seçimi sen yaparsın, her başvuruyu sen gönderirsin.
 
-Türkiye'de ya da Türkiye'den iş arayanlar için yerel bir iş arama aracı. Herkese açık iş kaynaklarından ilanları çeker, ucuz bir ön filtreden geçirir, kalanları Claude Code agent'larına CV'ne göre puanlatır, bir ilanın şartlarını ayrıntılı kontrol eder, ilana özel CV ve ön yazı hazırlar, başvurularını takip eder.
+> **Kısa yol:** depoyu klonla, klasörü Claude Code'da aç ve is-bul'u kurup ayarlamasını iste.
 
-Her şey senin bilgisayarında çalışır. LLM işleri [Claude Code](https://claude.com/claude-code) skill'leri ve subagent'larıyla yapılır; API anahtarı ya da SDK bağımlılığı yoktur.
+### Nasıl çalışır
 
-### Gereksinimler
+Claude Code'da `/apply` yaz. Seni bir turdan geçirir:
 
-- Node.js 24 veya üstü (26 ile geliştirildi; TypeScript'i doğrudan çalıştırır, derleme adımı yok).
-- `/apply`, `/scan`, `/check`, `/tailor` ve `/profile` komutları için Claude Code.
-- CV PDF'ini okumak için `pdftotext`: Git for Windows ile gelir; macOS ya da Linux'ta poppler kur (`brew install poppler`, `apt install poppler-utils`).
-- İsteğe bağlı, uyarlanmış CV ve ön yazıyı PDF yapmak için: [pandoc](https://pandoc.org/installing.html) (`winget install JohnMacFarlane.Pandoc`, `brew install pandoc`, `apt install pandoc`) ve HTML'ini yazdırmak için Chromium tabanlı bir tarayıcı (Chrome ya da Edge). Bunlar yoksa Markdown'ı Google Docs'a yapıştırıp PDF olarak indir.
-- İsteğe bağlı: Claude masaüstü uygulaması. Yerleşik tarayıcısı Ashby ve Lever başvuru formlarını okur, böylece `/tailor` cevap önerebilir. Başka ortamlarda istendiğinde formun sorularını yapıştır ya da form olmadan devam et.
+1. **Bul.** Yeni ilanları çeker, uymayacak olanları eler (çok eski, engellenmiş bir şirket, çalışamayacağın bir yer gibi) ve kalanları CV'ne göre 0 ile 100 arasında puanlar. En iyi eşleşmeleri bir tabloda görürsün.
+2. **Kontrol et.** Beğendiklerini seçersin. Her ilanın şartlarını tek tek inceler; hangilerini karşıladığını, hangilerini kısmen karşıladığını, hangilerinin eksik olduğunu söyler.
+3. **Uyarla.** Yine seçersin. Her ilan için bir CV, bir ön yazı, sana notlar ve başvuru formu için önerilen cevaplar yazar (Markdown ve PDF), nereye başvuracağını söyler.
+4. **Başvur.** Dosyaları okur, başvuruyu kendin gönderirsin. Hangilerini gönderdiğini söyle; onları "başvuruldu" diye işaretler, bir daha karşına çıkmazlar.
+
+Her adımdan önce cevabını bekler, hiçbir şeyi kendisi göndermez.
 
 ### Kurulum
 
-```sh
-npm install          # yalnızca geliştirme araçları: typescript ve @types/node
-```
+Gerekenler:
 
-Sonra klasörü Claude Code'da aç ve `/profile cv/yolu.pdf` çalıştır. CV'nden `profile/profile.md` dosyasını oluşturur, arama tercihlerini sorup `tercihler.md` dosyasına yazar ve `config.json` dosyasını oluşturur (şekli `config.example.json` içinde). `config.json` içindeki `contact` alanına bak: PDF'ler e-posta, telefon, LinkedIn, GitHub ve site bilgisini oradan alır; eksik olan PDF'e girmez ve `/tailor` sana sorar.
+- [Node.js](https://nodejs.org) 24 ya da üstü. npm ile bir şey kurman gerekmez: is-bul'un çalışma zamanı bağımlılığı yok.
+- [Claude Code](https://claude.com/claude-code), bir Claude aboneliği ya da Anthropic API hesabıyla. En iyisi masaüstü uygulaması: yerleşik tarayıcısı başvuru formlarını okur ve doldurur.
+- CV'ni okumak için `pdftotext`. Git for Windows ile gelir; macOS ya da Linux'ta poppler kur (`brew install poppler`, `apt install poppler-utils`).
+- PDF'ler için: [pandoc](https://pandoc.org/installing.html) (`winget install JohnMacFarlane.Pandoc`, `brew install pandoc`, `apt install pandoc`) ve Chrome, Edge ya da Chromium. Bunlar yoksa yalnızca Markdown dosyalarını alırsın (aşağıdaki Sorun giderme'ye bak).
 
-Komutları Sonnet 5.5 ya da daha güçlü bir modelle, medium ya da daha yüksek effort'la açılmış bir oturumda çalıştır: agent'lar kendi modellerini seçer ama `/apply` her duraktan sonra oturumun modeliyle devam eder.
+Sonra:
 
-### Kullanım
+1. Kodu al: `git clone https://github.com/AranNomante/is-bul.git`
+2. `is-bul` klasörünü Claude Code'da aç.
+3. `/profile cv/yolu.pdf` çalıştır. CV'ni okur, ne aradığını sorar: roller, şehirler, uzaktan çalışma, maaş alt sınırı gibi. `profile/profile.md` (CV'ndeki bilgiler), `tercihler.md` (tercihlerin) ve `config.json` (ayarlar, PDF'lere girecek iletişim bilgilerin dahil) dosyalarını yazar.
+4. Uygulamanın model menüsünden **Sonnet 5.5**'i **medium** effort ile seç. Her adımın agent'ı kendi modeliyle çalışır; oturumda daha güçlü bir model yalnızca daha pahalıya gelir.
+5. `/apply` çalıştır.
+
+### Hatlar
+
+is-bul işleri üç hatta ayırır:
+
+| Hat | Neye bakar |
+|---|---|
+| `core` | Hedef rollerin, senin seviyende ve ana becerilerinle. |
+| `diploma` | Diplomalarının açtığı diğer işler, kariyer değişikliği dahil. |
+| `easy` | Gerçekten deneyim istemeyen uzaktan işler: destek, dil ya da veri işleri gibi. |
+
+`/apply core` tek bir hattı çalıştırır; `/apply` üçünü birden. Her hattın iş unvanı kelimelerini `/profile`, CV'nden ve cevaplarından seçer; `config.json` içinden değiştirebilirsin.
+
+### Komutlar
 
 Claude Code içinde:
 
-- `/apply [core|diploma|easy] [en fazla]`: tüm turu tek komutla yürütür: tarar, sonra seçtiğin ilanların şartlarını kontrol eder ve onlara CV hazırlar. Her adımdan önce sorar, başvuruyu asla kendisi göndermez.
-- `/scan [core|diploma|easy] [en fazla]`: tüm kaynakları çeker, yeni ilanları ön değerlendirir, en iyi eşleşmeleri gösterir.
-- `/check <id | url | yapıştırılmış metin>`: tek bir ilanın şartlarını ayrıntılı kontrol eder.
-- `/tailor <id | url | yapıştırılmış metin>`: ilana özel CV, ön yazı, eksik notları ve başvuru formu için önerilen cevapları `out/<ilan>/` klasörüne Markdown ve PDF olarak yazar, nereye başvurulacağını söyler. Formu okur (Greenhouse API'si, diğer kaynaklarda uygulama içi tarayıcı); asla göndermez.
-- `/fill <id>`: uyarlanmış bir Greenhouse, Ashby, Lever ya da Recruitee formunu (HN gibi kaynaklardan gelen ilanlarda başvuru linkinin götürdüğü formu), değerleri onayladıktan sonra Claude masaüstü uygulamasının yerleşik tarayıcısında doldurur. Gözden geçirmek, PDF'leri yüklemek ve göndermek sana kalır; asla göndermez, yasal beyanları, maaşı, çalışma iznini ve demografik soruları sana bırakır.
-- `/profile [cv.pdf]`: profili, tercihleri ve ayarları oluşturur ya da günceller.
+| Komut | Ne yapar |
+|---|---|
+| `/apply [hat] [en fazla]` | Yukarıdaki gibi tam bir tur. `en fazla`, puanlanacak yeni ilan sayısının üst sınırı (varsayılan 100). |
+| `/scan [hat] [en fazla]` | Yalnızca ilk adım: çeker, puanlar, en iyi eşleşmeleri gösterir. |
+| `/check <ilan>` | Tek bir ilanın şart kontrolü. |
+| `/tailor <ilan>` | Tek bir ilan için CV, ön yazı, notlar ve form cevapları. |
+| `/fill <id>` | Uyarlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur. Kontrol etmek, PDF'leri yüklemek ve göndermek sana kalır. |
+| `/profile [cv.pdf]` | İlk kurulum; CV'n ya da tercihlerin değişince güncelleme. |
 
-Tek başına CLI (`node src/cli.ts` yardımı gösterir): `fetch`, `pending`, `show`, `save-evals`, `list`, `status <id> <durum>`, `stats`, `form <id>` (Greenhouse ilanının başvuru formu soruları), `pdf <id>` (uyarlanmış CV ve ön yazıyı PDF yapar, nereye başvurulacağını yazar).
+`<ilan>`, is-bul tablolarının son sütunundaki id (örneğin `greenhouse:acme:1234`), bir link ya da yapıştırılmış ilan metni olabilir.
 
-```sh
-npm test
-npm run typecheck
-```
+### Ne elde edersin
 
-### Neler elenir
+Uyarlanan her ilan için bir `out/<id>/` klasörü (id'deki her `:` `_` olur):
 
-Hiçbir model ilanı görmeden önce `fetch` şunları düşürür: ilk yayını 60 günden eski ilanlar (çoğu evergreen ya da hayalet ilan), `config.json` içindeki `blockedCompanies` listesindeki şirketler (AI mülakatlı aday havuzları, AI eğitim gig platformları ve yavaş aracı pazar yerleri, her biri gerekçesiyle; `/profile` ilk kurulumda başlangıç listesini gösterir, tutmak, çıkarmak ya da eklemek sana kalır), adayı AI mülakatıyla eleyen ilanlar, Türkiye'den ulaşılamayan yerler ve hatlarının dışındaki başlıklar. Henüz dokunmadığın kayıtlı ilanlar bu kurallara takılınca silinir.
+| Dosya | Nedir |
+|---|---|
+| `<Ad-Soyad>-CV.pdf` (`cv.md`'den) | Bu ilana göre yeniden sıralanmış ve yazılmış CV'n. Uydurma yok: yalnızca CV'ndeki bilgiler ve `/profile`'a söylediklerin. En fazla iki sayfa. |
+| `<Ad-Soyad>-Cover-Letter.pdf` (`cover-letter.md`'den) | 250 ile 400 kelime arası. Formda ön yazı yeri yoksa yazılmaz. |
+| `notes.md` | Yalnızca senin için: karşıladığın şartlar, eksiklerin nasıl ele alındığı ve göndermeden önce bakılacaklar. |
+| `form.md` | Varsa başvuru formu için önerilen cevaplar. Yalnızca senin cevaplayabileceğin sorularda `OWNER DECIDES` yazar. |
+| `email.txt` | kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) kendi e-postandan göndereceğin bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
+
+Markdown'ı değiştirdin mi? PDF'leri yeniden üretmek için `node src/cli.ts pdf <id>` çalıştır.
+
+### Puan, karar ve durum
+
+- **Puan**, 0 ile 100 arası: bir başvurunun zamanına ne kadar değdiği. Eksik bir kritik şart puanı en fazla 60'ta, iki ya da daha fazlası 40'ta tutar.
+- **Karar**: `apply` (70 ve üstü, ve orada çalışabiliyorsun), `maybe` (45 ile 69 arası ya da belirsiz) ya da `skip`.
+- **Durum**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected` ya da `skipped`. `/apply` cevaplarına göre `applied`, `saved` ve `skipped` verir; sonraki gelişmeleri `node src/cli.ts status <id> interview` (ya da `offer`, `rejected`) ile kaydedersin.
+
+### Maliyeti
+
+Çekme, filtreleme ve takip hiç model kullanmaz. Diğer her adım gerektirdiği modelle çalışır. Claude API fiyatlarıyla (Aralık 2026):
+
+| Adım | Model | Yaklaşık |
+|---|---|---|
+| 10 yeni ilanı puanlamak | Haiku 5.5 | $0,01–0,02 |
+| Bir ilanı kontrol etmek | Sonnet 5.5 | $0,12–0,18 |
+| Bir başvuruyu uyarlamak | Opus 5.5 | $0,40–0,50 |
+
+Turu yürüten oturum da yaklaşık bir o kadar tutar: 47 ilanın puanlandığı, 4'ünün kontrol edildiği ve 2'sinin uyarlandığı bir tur toplam yaklaşık $3 tuttu. Claude aboneliğinde bunlar para yerine kullanım limitinden düşer.
+
+### Ayarlar
+
+- `tercihler.md`: ne istediğin, düz cümlelerle. Agent'lar okur. Düzenle ya da `/profile`'ı yeniden çalıştır.
+- `profile/profile.md`: her kontrolün ve CV'nin dayandığı bilgiler. CV'n değişince `/profile yeni-cv.pdf` çalıştır.
+- `config.json`: kodun okuduğu ayarlar: PDF'ler için iletişim bilgilerin, hat kelimeleri, arama kelimeleri, Greenhouse, Lever ve Ashby'de izlenen şirketler, engellenen şirketler ve ülkeler, video cevap isteyen ilanları atlamak için `application.skipVideoForms`. Şekli `config.example.json` içinde.
+
+### Önce neler elenir
+
+Hiçbir model ilanı görmeden önce is-bul şunları düşürür:
+
+- ilk yayını 60 günden eski ilanlar (çoğu evergreen ya da hayalet ilan);
+- `blockedCompanies` listesindeki şirketler: AI mülakatlı aday havuzları, AI eğitim gig platformları ve yavaş aracı pazar yerleri, her biri gerekçesiyle (`/profile` başlangıç listesini gösterir; tutmak, çıkarmak ya da eklemek sana kalır);
+- `blockedCountries` listesindeki yerler: `/profile`, maaşları senin seviyenin belirgin altında kalan bölgeleri önerir;
+- adayı AI mülakatıyla eleyen ilanlar;
+- konumu Türkiye'den çalışmaya izin vermeyen ilanlar;
+- hatlarının dışındaki unvanlar ve bilmediğin bir dil için açılmış easy hattı işleri.
+
+Henüz dokunmadığın kayıtlı ilanlar bu kurallara takılınca silinir.
+
+### Sorun giderme
+
+- **Bir kaynak "skipped" diyor.** Yakın zamanda çekilmiş: her kaynağın en kısa çekme aralığı var. `node src/cli.ts fetch --force` bir seferliğine bunu yok sayar; idareli kullan.
+- **kariyer.net 403 veriyor ya da captcha gösteriyor.** Bu onun bot kontrolü. Birkaç saat bekleyip yeniden dene; asla çözmeye ya da atlatmaya çalışma.
+- **Yerleşik tarayıcıda bir sayfa bot kontrolü gösteriyor** (Himalayas sayfaları sık gösterir). Linki kendin aç. is-bul bunu atlatmaz, bu yüzden CV'yi formu görmeden yazar; cevap istersen formun sorularını yapıştır.
+- **PDF yok.** pandoc ile Chrome, Edge ya da Chromium kur. Ya da Markdown'ı Google Docs'a Markdown olarak yapıştırıp PDF olarak indir.
+- **"the CV runs to 3 pages".** `cv.md`'yi kısalt, sonra `node src/cli.ts pdf <id>`'yi yeniden çalıştır.
+- **"Left out, not in config.json contact".** Eksik bilgiyi `config.json` içindeki `contact`'a ekle (sende olmayan için boş metin) ve `pdf`'i yeniden çalıştır.
+- **LinkedIn neden yok?** LinkedIn'in robots.txt dosyası ve kullanıcı sözleşmesi tarayıcı botlara izin vermez, iş araması da otomatik isteklere bot kontrolüyle cevap verir; bu yüzden is-bul'da LinkedIn kaynağı yok.
 
 ### Kaynaklar
 
@@ -127,6 +285,16 @@ Bu araç kişisel, düşük hacimli kullanım içindir. Her kaynağın şartlar�
 ### Gizlilik
 
 CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca Claude Code aracılığıyla Claude'a gider. `config.json` içindeki iletişim bilgileri PDF'lere girer; Claude'a yalnızca `/fill` onayladığın bir forma yazarken gider, hiçbir alt agent'a gitmez.
+
+### Geliştirenler için
+
+```sh
+npm install          # yalnızca geliştirme araçları: typescript ve @types/node
+npm test
+npm run typecheck
+```
+
+Node, TypeScript'i doğrudan çalıştırır; derleme adımı yok. `node src/cli.ts` argümansız çalışınca CLI komutlarını listeler. Yapı, kurallar ve model seçimleri `CLAUDE.md`'de, puanlama ölçütleri `docs/evaluation.md`'de.
 
 ### Lisans
 
