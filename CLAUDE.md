@@ -14,7 +14,7 @@ A local CLI plus Claude Code skills and subagents, built for the owner's own job
 - `/tailor <id | url | pasted text>`: tailored CV, cover letter, gap notes and suggested answers to the application form for one posting, as Markdown and PDF in `out/<job>/` (`cv-tailor` subagent). It reads the form from the Greenhouse API, or in the built-in browser for other sources, and offers `/fill`.
 - `/fill <id>`: fills a tailored posting's form in the built-in browser with `form.md`'s answers and `contact`, after the owner approves the values; never submits, never uploads files, leaves owner-decides items, statements, demographics and IDs alone.
 - `/profile [cv.pdf]`: build or update `profile/profile.md` from the CV, `tercihler.md` from the owner's answers, and `config.json`.
-- CLI, `node src/cli.ts` (no arguments prints help): `fetch`, `pending`, `show`, `save-evals`, `list`, `status <id> <status>`, `stats`, `form <id>` (a Greenhouse posting's application questions), `pdf <id>` (tailored CV and cover letter to PDF, and `email.md` to `email.txt` for an email application, with where to apply).
+- CLI, `node src/cli.ts` (no arguments prints help): `fetch`, `pending`, `show`, `save-evals`, `list`, `status <id> <status>`, `stats`, `form <id>` (a Greenhouse posting's application questions), `pdf <id>` (tailored CV and cover letter to PDF, and `email.md` to `email.txt` for an email application, with where to apply; warns when the CV runs past two pages).
 - `npm test`, `npm run typecheck`.
 
 ## Layout
@@ -84,7 +84,7 @@ The tool's own work. Agent and skill frontmatter sets these, so they apply autom
 | Run `/check` | `check` skill | Sonnet 5.5 | low | One command, one agent, relay the report. |
 | Build or update the profile | `profile` skill | Opus 5.5 | high | Rare, and every evaluation trusts it. |
 | Find a kariyer.net company's site and application email | `company-contact` agent | Haiku 5.5 | medium | A lookup with strict rules; the owner sees the address and its source before sending. |
-| Tailored CV and cover letter | `cv-tailor` agent | Opus 5.5 | high | Employers read it; one per application. |
+| Tailored CV and cover letter | `cv-tailor` agent | Opus 5.5 | medium | Employers read it; one per application. Measured 2026-12-09 on one Turkish email and one English form posting: medium kept every rule at ~112 s and ~$0.47 a run, against ~171 s and ~$0.64 at high; Sonnet 5.5 cost about half but wrote letters and emails under the length limits and cover letters no form asked for. |
 | Run `/tailor` | `tailor` skill | Sonnet 5.5 | low | One command, one agent, relay the report. |
 | Fill an application form | `fill` skill | Sonnet 5.5 | medium | Browser work on one form; the owner approves the values first and reviews every field before submitting. |
 

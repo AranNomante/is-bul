@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
-import { fillContact, findBrowser, findPandoc, markdownToPdf } from './pdf.ts';
+import { fillContact, findBrowser, findPandoc, markdownToPdf, pdfPages } from './pdf.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { dedupeKey } from './text.ts';
@@ -31,7 +31,7 @@ const USAGE = `is-bul (run from the repository root)
       The application form's questions as JSON (Greenhouse only; other sources have no public form API).
   node src/cli.ts pdf <id|folder>
       cv.md and cover-letter.md of out/<id>/ (or the folder) to <Name>-CV.pdf and <Name>-Cover-Letter.pdf,
-      contact details filled from config.json, leftover brackets and TODOs flagged;
+      contact details filled from config.json, leftover brackets and TODOs and a CV over two pages flagged;
       email.md, if there, to email.txt with the same contact details; prints where to apply and what to send. Needs pandoc and Chrome or Edge.`;
 
 const LANES = ['core', 'diploma', 'easy'];
@@ -455,7 +455,8 @@ function pdf(ref: string): void {
   const job = db.prepare('SELECT id, company, title, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
     | { id: string; company: string; title: string; url: string; status: string }
     | undefined;
-  const folder = job ? outFolder(job.id) : ref;
+  // Absolute, because the headless browser resolves a relative --print-to-pdf path against its own directory.
+  const folder = job ? outFolder(job.id) : resolve(ref);
   if (!existsSync(join(folder, 'cv.md'))) fail(`No cv.md in ${folder}: run /tailor first`);
   const pandoc = findPandoc();
   const browser = findBrowser();
@@ -472,6 +473,8 @@ function pdf(ref: string): void {
     const out = markdownToPdf(folder, name, contact, tmp, { pandoc, browser });
     out.missing.forEach((m) => missing.add(m));
     if (out.leftovers.length) warnings.push(`${name}.md still holds ${out.leftovers.join(', ')}: fix it before sending, then run pdf again`);
+    const pages = name === 'cv' ? pdfPages(readFileSync(out.pdf)) : null;
+    if (pages && pages > 2) warnings.push(`the CV runs to ${pages} pages: shorten cv.md to two, then run pdf again`);
     files.push(out.pdf);
   }
   if (job) console.log(`${job.company} - ${job.title}\nApply at: ${job.url}`);
