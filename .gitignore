@@ -6,5 +6,6 @@ node_modules/
 # Personal settings: search keywords, home city, languages and preferences.
 /config.json
 /tercihler.md
-# Personal to-do list.
+# Personal to-do list and backlog.
 /TODO.md
+/BACKLOG.md
