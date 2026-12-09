@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fillContact, leftovers, pdfName, pdfPages } from '../src/pdf.ts';
+import { fillContact, leftovers, parseCheck, pdfName, pdfPages } from '../src/pdf.ts';
 
 test('fillContact fills the placeholders it has values for and takes out the rest with their separators', () => {
   const md = 'City, Turkey · [email] · [phone] · [LinkedIn] · [GitHub] · [website]\n\nMail me at [email].';
@@ -44,4 +44,83 @@ test('pdfName uses an ASCII form of the name, or the plain kind without one', ()
   assert.equal(pdfName('Çağrı Işık Öztürk', 'cv'), 'Cagri-Isik-Ozturk-CV.pdf');
   assert.equal(pdfName('Ada Lovelace', 'cover-letter'), 'Ada-Lovelace-Cover-Letter.pdf');
   assert.equal(pdfName(undefined, 'cv'), 'cv.pdf');
+});
+
+const CV = `# Ada Lovelace
+
+London, UK · ada@x.org · +44 20 7946 0958 · github.com/ada
+
+## Summary
+
+Builds Node.js services with PostgreSQL.
+
+## Experience
+
+### Backend Engineer
+
+Acme · Remote · Mar 2021 – Present
+
+### Developer
+
+Beta · London · Jun 2018 – Feb 2021
+
+## Education
+
+BSc, 2018
+`;
+const PDF_TEXT = `Ada Lovelace
+London, UK · ada@x.org · +44 20 7946 0958 · github.com/ada
+
+Summary
+Builds Node.js services with PostgreSQL.
+
+Experience
+Backend Engineer
+Acme · Remote · Mar 2021 – Present
+Developer
+Beta · London · Jun 2018 –
+Feb 2021
+
+Education
+BSc, 2018
+`;
+const WHO = { contact: { email: 'ada@x.org', phone: '+44 20 7946 0958', github: 'github.com/ada' } };
+
+test('parseCheck is silent when the text holds everything in order, whatever the line wraps and case', () => {
+  assert.deepEqual(parseCheck(CV, PDF_TEXT, WHO), []);
+  assert.deepEqual(parseCheck(CV, PDF_TEXT.toUpperCase().replace(/ +/g, '  '), WHO), []);
+});
+
+test('parseCheck names the headings, dates and contact details missing from the text', () => {
+  const text = PDF_TEXT.replace('Education\n', '').replace('Mar 2021', '').replace('ada@x.org', 'ada at x.org');
+  const problems = parseCheck(CV, text, WHO);
+  assert.deepEqual(problems, [
+    'name and headings missing from the PDF text: "Education"',
+    'dates missing from the PDF text: "Mar 2021"',
+    'contact details missing from the PDF text: email',
+  ]);
+});
+
+test('parseCheck reports headings and dates that come out in a different order', () => {
+  const swapped = 'Ada Lovelace\nExperience\nBackend Engineer\nSummary\nBuilds services.\nDeveloper\nEducation\nJun 2018 Feb 2021 Mar 2021 BSc, 2018';
+  assert.deepEqual(parseCheck(CV, swapped), [
+    'name and headings out of reading order in the PDF text: "Experience", "Backend Engineer"',
+    'dates out of reading order in the PDF text: "Jun 2018", "Feb 2021"',
+  ]);
+});
+
+test('parseCheck splits the posting keywords into lost in the PDF and never on the CV', () => {
+  const posting = 'We use PostgreSQL, Kafka and node.js daily.';
+  const keywords = ['PostgreSQL', 'Kafka', 'Node.js', 'Rust'];
+  const text = PDF_TEXT.replace('PostgreSQL', 'Postgre SQL');
+  assert.deepEqual(parseCheck(CV, text, { posting, keywords }), [
+    'posting terms on the CV but missing from the PDF text: "PostgreSQL"',
+    'posting terms not on the CV (a gap, or add them if they are true): "Kafka"',
+  ]);
+});
+
+test('parseCheck ignores contact fields the CV does not hold and reads Turkish months and headings', () => {
+  const tr = '# Çağrı Işık\n\n## Deneyim\n\nAcme · Ağu 2020 – Günümüz\n';
+  assert.deepEqual(parseCheck(tr, 'ÇAĞRI IŞIK\nDENEYIM\nAcme · Ağu 2020 – Günümüz', { contact: { email: 'a@b.c' } }), []);
+  assert.deepEqual(parseCheck(tr, 'Çağrı Işık\nDeneyim\nAcme · 2020', {}), ['dates missing from the PDF text: "Ağu 2020"']);
 });

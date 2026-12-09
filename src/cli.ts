@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { openDb, ROOT } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
 import { guard } from './guard.ts';
-import { fillContact, findBrowser, findPandoc, markdownToPdf, pdfPages } from './pdf.ts';
+import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, markdownToPdf, parseCheck, pdfPages } from './pdf.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { dedupeKey } from './text.ts';
@@ -34,7 +34,8 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts pdf <id|folder>
       cv.md and cover-letter.md of out/<id>/ (or the folder) to <Name>-CV.pdf and <Name>-Cover-Letter.pdf,
       contact details filled from config.json, leftover brackets and TODOs and a CV over two pages flagged;
-      email.md, if there, to email.txt with the same contact details; prints where to apply and what to send. Needs pandoc and Chrome or Edge.`;
+      email.md, if there, to email.txt with the same contact details; prints where to apply and what to send.
+      Needs pandoc and Chrome or Edge; with pdftotext it also reads the CV PDF back and reports what an ATS would lose.`;
 
 const LANES = ['core', 'diploma', 'easy'];
 const REMOTE = ['eligible', 'not_eligible', 'unclear', 'onsite_tr', 'onsite_abroad'];
@@ -466,8 +467,8 @@ async function form(id: string): Promise<void> {
 }
 
 function pdf(ref: string): void {
-  const job = db.prepare('SELECT id, company, title, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
-    | { id: string; company: string; title: string; url: string; status: string }
+  const job = db.prepare('SELECT id, company, title, url, status, description FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
+    | { id: string; company: string; title: string; url: string; status: string; description: string }
     | undefined;
   // Absolute, because the headless browser resolves a relative --print-to-pdf path against its own directory.
   const folder = job ? outFolder(job.id) : resolve(ref);
@@ -478,10 +479,12 @@ function pdf(ref: string): void {
   if (!browser) fail('No Chrome or Edge found to print the PDF: install one, or paste the Markdown into Google Docs and download it as PDF');
   const tmp = join(ROOT, 'data', 'tmp');
   mkdirSync(tmp, { recursive: true });
-  const { contact } = readConfig();
+  const { contact, keywords } = readConfig();
+  const pdftotext = findPdftotext();
   const missing = new Set<string>();
   const files: string[] = [];
   const warnings: string[] = [];
+  const parseReport: string[] = [];
   for (const name of ['cv', 'cover-letter'] as const) {
     if (!existsSync(join(folder, `${name}.md`))) continue;
     const out = markdownToPdf(folder, name, contact, tmp, { pandoc, browser });
@@ -490,6 +493,18 @@ function pdf(ref: string): void {
     const pages = name === 'cv' ? pdfPages(readFileSync(out.pdf)) : null;
     if (pages && pages > 2) warnings.push(`the CV runs to ${pages} pages: shorten cv.md to two, then run pdf again`);
     files.push(out.pdf);
+    if (name !== 'cv') continue;
+    // Warnings only: a parse problem never stops pdf.
+    if (!pdftotext) {
+      warnings.push('pdftotext not found, parse check skipped (it comes with poppler, https://poppler.freedesktop.org)');
+      continue;
+    }
+    try {
+      const problems = parseCheck(out.filled, extractPdfText(out.pdf, pdftotext), { contact, posting: job?.description, keywords });
+      parseReport.push(...(problems.length ? problems : ['name, headings, dates and contact details read back in order']));
+    } catch (e) {
+      warnings.push(`parse check skipped: ${e instanceof Error ? e.message : e}`);
+    }
   }
   if (job) console.log(`${job.company} - ${job.title}\nApply at: ${job.url}`);
   console.log(`Send:\n${files.map((f) => `  ${f}`).join('\n')}`);
@@ -504,6 +519,7 @@ function pdf(ref: string): void {
   }
   console.log(`Read before sending: ${join(folder, 'notes.md')}`);
   warnings.forEach((w) => console.log(`WARNING: ${w}`));
+  if (parseReport.length) console.log(`ATS parse check of the CV PDF (pdftotext):\n${parseReport.map((l) => `  - ${l}`).join('\n')}`);
   if (missing.size) console.log(`Left out, not in config.json "contact": ${[...missing].join(' ')}. Add them there and run pdf again to include them`);
   if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) console.log(`After applying: node src/cli.ts status ${job.id} applied`);
 }
