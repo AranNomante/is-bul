@@ -85,6 +85,7 @@ The tool's own work. Agent and skill frontmatter sets these, so they apply autom
 | Build or update the profile | `profile` skill | Opus 5.5 | high | Rare, and every evaluation trusts it. |
 | Find a kariyer.net company's site and application email | `company-contact` agent | Haiku 5.5 | medium | A lookup with strict rules; the owner sees the address and its source before sending. |
 | Tailored CV and cover letter | `cv-tailor` agent | Opus 5.5 | medium | Employers read it; one per application. Measured 2026-12-09 on one Turkish email and one English form posting: medium kept every rule at ~112 s and ~$0.47 a run, against ~171 s and ~$0.64 at high; Sonnet 5.5 cost about half but wrote letters and emails under the length limits and cover letters no form asked for. |
+| Review the tailored CV and cover letter once, as a hiring manager; `cv-tailor` applies the edits once | `application-reviewer` agent | Sonnet 5.5 | high | One per application; it only suggests edits traceable to the profile, and the drafter keeps the rules. Not yet measured against rounds without review. |
 | Run `/tailor` | `tailor` skill | Sonnet 5.5 | low | One command, one agent, relay the report. |
 | Fill an application form | `fill` skill | Sonnet 5.5 | medium | Browser work on one form; the owner approves the values first and reviews every field before submitting. |
 
