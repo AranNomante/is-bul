@@ -7,6 +7,7 @@ import { guard } from './guard.ts';
 import { getOnce } from './http.ts';
 import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, markdownToPdf, parseCheck, pdfPages } from './pdf.ts';
+import { renderDashboard, reportData, STATUSES } from './report.ts';
 import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
@@ -49,6 +50,9 @@ const USAGE = `is-bul (run from the repository root)
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice) a posting not yet acted on becomes closed.
       Stops at the first refusal (403, 429) and never retries; HN, Remotive and Remote OK have no check.
   node src/cli.ts stats
+  node src/cli.ts report [--out <file>]
+      One offline HTML page from the database, read-only: funnel by status, postings by source and lane, score histogram,
+      evaluations and average score per week. Written to out/dashboard.html, or --out; prints the path.
   node src/cli.ts form <id> [--out <file>]
       The application form's questions as JSON (Greenhouse only; other sources have no public form API).
   node src/cli.ts pdf <id|folder>
@@ -61,7 +65,6 @@ const LANES = ['core', 'diploma', 'easy'];
 const REMOTE = ['eligible', 'not_eligible', 'unclear', 'onsite_tr', 'onsite_abroad'];
 const VERDICTS = ['apply', 'maybe', 'skip'];
 const REQ_STATUSES = ['met', 'partial', 'missing'];
-const STATUSES = ['new', 'evaluated', 'saved', 'applied', 'interview', 'offer', 'rejected', 'skipped', 'closed'];
 
 /** What the triage and check agents write; see docs/evaluation.md. */
 interface Evaluation {
@@ -598,6 +601,13 @@ function stats(): void {
 }
 
 /** Folder for a stored posting: `out/<id>/`, with `:` replaced (Windows paths cannot hold it). */
+function report(): void {
+  const file = resolve(opts.out ?? join(ROOT, 'out', 'dashboard.html'));
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, renderDashboard(reportData(db), now().slice(0, 10)));
+  console.log(`Wrote ${file}`);
+}
+
 function outFolder(id: string): string {
   return join(ROOT, 'out', id.replaceAll(':', '_'));
 }
@@ -704,6 +714,9 @@ switch (command) {
     break;
   case 'stats':
     stats();
+    break;
+  case 'report':
+    report();
     break;
   case 'form':
     await form(arg(0, 'form <id>'));
