@@ -9,6 +9,7 @@ import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, ma
 import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
+import { parseWebResults } from './sources/websearch.ts';
 import { dedupeKey, mergeLocations } from './text.ts';
 import type { Config, RawJob } from './types.ts';
 
@@ -18,6 +19,9 @@ const USAGE = `is-bul (run from the repository root)
       Fetch every source, remove invisible characters and flag hidden text or lines addressed to an AI, pre-filter
       (age, blocked companies, AI interviews, location, lane), store new postings; then delete stored postings not yet
       acted on that the pre-filter now drops, and list the flagged postings waiting for triage.
+  node src/cli.ts websearch-save <file.json>
+      Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
+      only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
   node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--chars 3500] [--flagged] [--out <file>]
       Untriaged postings as JSON, most relevant first; flagged postings only with --flagged, after the owner allows it.
   node src/cli.ts show <id|url> [--out <file>]
@@ -190,6 +194,27 @@ async function fetchAll(): Promise<void> {
     }
   });
 
+  const ts = now();
+  let added = 0;
+  for (const o of outcomes) {
+    if ('skipped' in o) {
+      console.log(`${o.key}: skipped, fetched less than its interval ago (--force to override)`);
+      continue;
+    }
+    if ('error' in o) {
+      console.log(`${o.key}: ERROR ${o.error}`);
+      continue;
+    }
+    added += storeJobs(config, o.key, o.jobs, ts);
+  }
+  reportPending(added, removeDropped(config));
+}
+
+/**
+ * Stores one source's postings: the integrity check, the pre-filter, then a new row, a filled-in description, or a twin
+ * row's extra city. Prints the source's counts and returns how many postings are new.
+ */
+function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string): number {
   const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
   // The same role in another source, or in another city of the same source, is one row that lists the cities.
   const twinOf = db.prepare('SELECT id, location FROM jobs WHERE dedupe_key = ? ORDER BY first_seen, id LIMIT 1');
@@ -204,79 +229,70 @@ async function fetchAll(): Promise<void> {
   const logRun = db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
     ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run`);
 
-  const ts = now();
-  let added = 0;
-  for (const o of outcomes) {
-    if ('skipped' in o) {
-      console.log(`${o.key}: skipped, fetched less than its interval ago (--force to override)`);
-      continue;
-    }
-    if ('error' in o) {
-      console.log(`${o.key}: ERROR ${o.error}`);
-      continue;
-    }
-    let kept = 0;
-    let fresh = 0;
-    let duplicates = 0;
-    let filled = 0;
-    transaction(() => {
-      for (const raw of o.jobs) {
-        // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
-        const { job, flags } = guard(raw);
-        const pf = prefilter(job, config);
-        if (!pf) continue;
-        kept++;
-        const id = `${job.source}:${job.externalId}`;
-        const old = stored.get(id) as { description: string; status: string } | undefined;
-        if (old) {
-          touch.run(ts, id);
-          // Only a description that extends the stored one counts as filled in, not an edited one.
-          if (job.description.length > old.description.length && job.description.startsWith(old.description)) {
-            // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
-            const retriage = old.status === 'new' || old.status === 'evaluated';
-            if (retriage) dropEval.run(id);
-            fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, flags.join('; '), id);
-            filled++;
-          }
-          continue;
+  let kept = 0;
+  let fresh = 0;
+  let duplicates = 0;
+  let filled = 0;
+  transaction(() => {
+    for (const raw of jobs) {
+      // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
+      const { job, flags } = guard(raw);
+      const pf = prefilter(job, config);
+      if (!pf) continue;
+      kept++;
+      const id = `${job.source}:${job.externalId}`;
+      const old = stored.get(id) as { description: string; status: string } | undefined;
+      if (old) {
+        touch.run(ts, id);
+        // Only a description that extends the stored one counts as filled in, not an edited one.
+        if (job.description.length > old.description.length && job.description.startsWith(old.description)) {
+          // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
+          const retriage = old.status === 'new' || old.status === 'evaluated';
+          if (retriage) dropEval.run(id);
+          fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, flags.join('; '), id);
+          filled++;
         }
-        const key = dedupeKey(job.company, job.title);
-        const twin = twinOf.get(key) as { id: string; location: string } | undefined;
-        if (twin) {
-          touch.run(ts, twin.id);
-          const cities = mergeLocations(twin.location, job.location);
-          if (cities !== twin.location) addCity.run(cities, twin.id);
-          duplicates++;
-          continue;
-        }
-        insert.run(
-          id,
-          job.source,
-          job.company,
-          job.title,
-          job.location,
-          job.remote === null ? null : Number(job.remote),
-          job.url,
-          job.description,
-          job.salary,
-          job.postedAt,
-          key,
-          pf.lane,
-          pf.relevance,
-          ts,
-          ts,
-          flags.join('; '),
-        );
-        fresh++;
+        continue;
       }
-      logRun.run(o.key, ts);
-    });
-    added += fresh;
-    console.log(
-      `${o.key}: ${o.jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}`,
-    );
-  }
-  const removed = removeDropped(config);
+      const key = dedupeKey(job.company, job.title);
+      const twin = twinOf.get(key) as { id: string; location: string } | undefined;
+      if (twin) {
+        touch.run(ts, twin.id);
+        const cities = mergeLocations(twin.location, job.location);
+        if (cities !== twin.location) addCity.run(cities, twin.id);
+        duplicates++;
+        continue;
+      }
+      insert.run(
+        id,
+        job.source,
+        job.company,
+        job.title,
+        job.location,
+        job.remote === null ? null : Number(job.remote),
+        job.url,
+        job.description,
+        job.salary,
+        job.postedAt,
+        key,
+        pf.lane,
+        pf.relevance,
+        ts,
+        ts,
+        flags.join('; '),
+      );
+      fresh++;
+    }
+    logRun.run(sourceKey, ts);
+  });
+  console.log(
+    `${sourceKey}: ${jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}`,
+  );
+  return fresh;
+}
+
+/** The postings waiting for triage, the flagged ones listed first, after `fetch` or `websearch-save`. */
+function reportPending(added: number, removed: string): void {
   const { n } = db
     .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE e.job_id IS NULL AND j.status = 'new'`)
     .get() as { n: number };
@@ -289,6 +305,21 @@ async function fetchAll(): Promise<void> {
     for (const f of flagged) console.log(`  ${f.id} ${f.company} - ${f.title}: ${f.flags}`);
   }
   console.log(`\n${added} new postings; ${n} waiting for triage${flagged.length ? `, ${flagged.length} of them flagged` : ''}.${removed}`);
+}
+
+/** Stores the `web-posting-search` agent's results through the same check, pre-filter and dedupe as `fetch`. */
+function websearchSave(file: string): void {
+  const config = readConfig();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    fail(`${file}: ${e instanceof Error ? e.message : e}`);
+  }
+  if (!Array.isArray(parsed)) fail(`${file}: expected a JSON array of search results`);
+  const { jobs, rejected } = parseWebResults(parsed);
+  if (rejected.length) console.log(`${rejected.length} rejected:\n${rejected.map((r) => `  ${r}`).join('\n')}`);
+  reportPending(storeJobs(config, 'websearch', jobs, now()), '');
 }
 
 /** Prints JSON, or with --out writes it to a file and prints one line, so a subagent can read it without it passing through the caller. */
@@ -565,6 +596,9 @@ function pdf(ref: string): void {
 switch (command) {
   case 'fetch':
     await fetchAll();
+    break;
+  case 'websearch-save':
+    websearchSave(arg(0, 'websearch-save <file.json>'));
     break;
   case 'pending':
     pending();
