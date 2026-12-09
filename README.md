@@ -59,6 +59,7 @@ In Claude Code:
 | `/check <posting>` | Requirement check of one posting. |
 | `/tailor <posting>` | CV, cover letter, notes and form answers for one posting. |
 | `/fill <id>` | Fills a tailored posting's application form in the desktop app's built-in browser, after you approve the values. You check it, upload the PDFs and submit. |
+| `/outcome <id>` | Records news about an application: a reply, rejection, interview, offer or a follow-up you sent, with a date and a note. `/outcome silent` lists applications with no news 14 days after applying and writes a follow-up draft into each one's `out/` folder, for you to edit and send. |
 | `/profile [cv.pdf]` | First setup, or an update when your CV or preferences change. |
 
 A `<posting>` is the id from the last column of is-bul's tables (such as `greenhouse:acme:1234`), a link, or the posting's text pasted in.
@@ -81,7 +82,7 @@ Changed the Markdown? Run `node src/cli.ts pdf <id>` to rebuild the PDFs.
 
 - **Score**, 0 to 100: how good a use of your time an application is. One missing critical requirement caps it at 60, two or more at 40.
 - **Verdict**: `apply` (70 or more, and you can work there), `maybe` (45 to 69, or unclear) or `skip`.
-- **Status**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected`, `skipped` or `closed`. `/apply` sets `applied`, `saved` and `skipped` from your answers; `closed` comes from `node src/cli.ts alive <id>`, which `/check`, `/tailor` and `/apply` run first, when the source says the posting is gone; record later news with `node src/cli.ts status <id> interview` (or `offer`, `rejected`).
+- **Status**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected`, `skipped` or `closed`. `/apply` sets `applied`, `saved` and `skipped` from your answers; `closed` comes from `node src/cli.ts alive <id>`, which `/check`, `/tailor` and `/apply` run first, when the source says the posting is gone; record later news with `/outcome <id>`, which changes the status only after asking, or set it directly with `node src/cli.ts status <id> interview` (or `offer`, `rejected`).
 
 ### What it costs
 
@@ -209,6 +210,7 @@ Claude Code içinde:
 | `/check <ilan>` | Tek bir ilanın şart kontrolü. |
 | `/tailor <ilan>` | Tek bir ilan için CV, ön yazı, notlar ve form cevapları. |
 | `/fill <id>` | Uyarlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur. Kontrol etmek, PDF'leri yüklemek ve göndermek sana kalır. |
+| `/outcome <id>` | Bir başvurudan gelen haberi tarih ve notla kaydeder: cevap, ret, mülakat, teklif ya da gönderdiğin bir hatırlatma. `/outcome silent`, başvurudan 14 gün sonra hâlâ haber gelmeyenleri listeler ve her birinin `out/` klasörüne, düzenleyip kendin göndermen için bir hatırlatma taslağı yazar. |
 | `/profile [cv.pdf]` | İlk kurulum; CV'n ya da tercihlerin değişince güncelleme. |
 
 `<ilan>`, is-bul tablolarının son sütunundaki id (örneğin `greenhouse:acme:1234`), bir link ya da yapıştırılmış ilan metni olabilir.
@@ -231,7 +233,7 @@ Markdown'ı değiştirdin mi? PDF'leri yeniden üretmek için `node src/cli.ts p
 
 - **Puan**, 0 ile 100 arası: bir başvurunun zamanına ne kadar değdiği. Eksik bir kritik şart puanı en fazla 60'ta, iki ya da daha fazlası 40'ta tutar.
 - **Karar**: `apply` (70 ve üstü, ve orada çalışabiliyorsun), `maybe` (45 ile 69 arası ya da belirsiz) ya da `skip`.
-- **Durum**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected`, `skipped` ya da `closed`. `/apply` cevaplarına göre `applied`, `saved` ve `skipped` verir; `closed`, kaynak ilanın kalktığını söylediğinde `/check`, `/tailor` ve `/apply`'ın önce çalıştırdığı `node src/cli.ts alive <id>` komutundan gelir; sonraki gelişmeleri `node src/cli.ts status <id> interview` (ya da `offer`, `rejected`) ile kaydedersin.
+- **Durum**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected`, `skipped` ya da `closed`. `/apply` cevaplarına göre `applied`, `saved` ve `skipped` verir; `closed`, kaynak ilanın kalktığını söylediğinde `/check`, `/tailor` ve `/apply`'ın önce çalıştırdığı `node src/cli.ts alive <id>` komutundan gelir; sonraki gelişmeleri `/outcome <id>` ile kaydedersin (durumu yalnızca sana sorduktan sonra değiştirir), ya da durumu doğrudan `node src/cli.ts status <id> interview` (ya da `offer`, `rejected`) ile verirsin.
 
 ### Maliyeti
 

@@ -28,7 +28,8 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
       notes TEXT NOT NULL DEFAULT '',
       first_seen TEXT NOT NULL,
       last_seen TEXT NOT NULL,
-      flags TEXT NOT NULL DEFAULT ''
+      flags TEXT NOT NULL DEFAULT '',
+      applied_at TEXT
     );
     CREATE INDEX IF NOT EXISTS jobs_dedupe ON jobs (dedupe_key);
     CREATE TABLE IF NOT EXISTS evaluations (
@@ -46,9 +47,28 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
       source_key TEXT PRIMARY KEY,
       last_run TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY,
+      job_id TEXT NOT NULL REFERENCES jobs (id),
+      kind TEXT NOT NULL,
+      date TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS events_job ON events (job_id);
   `);
   addFlags(db);
+  addAppliedAt(db);
   return db;
+}
+
+/**
+ * `jobs.applied_at` is when `status <id> applied` first ran; `outcome --silent` counts from it. A database made before it
+ * gets the column empty, with no row changed: its applications fall back to their evaluation date.
+ */
+function addAppliedAt(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
+  if (!columns.some((c) => c.name === 'applied_at')) db.exec('ALTER TABLE jobs ADD COLUMN applied_at TEXT');
 }
 
 /**
