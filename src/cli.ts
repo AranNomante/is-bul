@@ -14,6 +14,7 @@ import { sourceTasks } from './sources/index.ts';
 import { parseWebResults } from './sources/websearch.ts';
 import { dedupeKey, mergeLocations } from './text.ts';
 import type { Config, RawJob } from './types.ts';
+import { evalRows, GOOD_FIT_SCORE, rankGaps } from './upskill.ts';
 
 const USAGE = `is-bul (run from the repository root)
 
@@ -53,6 +54,9 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts report [--out <file>]
       One offline HTML page from the database, read-only: funnel by status, postings by source and lane, score histogram,
       evaluations and average score per week. Written to out/dashboard.html, or --out; prints the path.
+  node src/cli.ts upskill [--min-score 45] [--limit 30]
+      Requirements marked missing in saved evaluations, read-only: postings at or above --min-score (good fit) where each
+      is missing, how many of those require it, and all postings where it is missing; most good-fit postings first.
   node src/cli.ts form <id> [--out <file>]
       The application form's questions as JSON (Greenhouse only; other sources have no public form API).
   node src/cli.ts pdf <id|folder>
@@ -104,6 +108,7 @@ const { values: opts, positionals: args } = parseArgs({
     flagged: { type: 'boolean' },
     silent: { type: 'boolean' },
     'set-status': { type: 'boolean' },
+    'min-score': { type: 'string' },
   },
 });
 for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
@@ -608,6 +613,19 @@ function report(): void {
   console.log(`Wrote ${file}`);
 }
 
+function upskill(): void {
+  const minScore = int(opts['min-score'], GOOD_FIT_SCORE);
+  const rows = evalRows(db);
+  const gaps = rankGaps(rows, minScore);
+  const good = rows.filter((r) => r.score >= minScore).length;
+  console.log(`${rows.length} evaluation(s), ${good} good fit (score >= ${minScore}), ${gaps.length} distinct missing requirement(s).`);
+  if (!gaps.length) return;
+  console.log('good critical total  requirement');
+  for (const g of gaps.slice(0, int(opts.limit, 30))) {
+    console.log(`${String(g.good).padStart(4)} ${String(g.critical).padStart(8)} ${String(g.total).padStart(5)}  ${g.req}`);
+  }
+}
+
 function outFolder(id: string): string {
   return join(ROOT, 'out', id.replaceAll(':', '_'));
 }
@@ -717,6 +735,9 @@ switch (command) {
     break;
   case 'report':
     report();
+    break;
+  case 'upskill':
+    upskill();
     break;
   case 'form':
     await form(arg(0, 'form <id>'));
