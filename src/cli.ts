@@ -9,7 +9,7 @@ import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, ma
 import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
-import { dedupeKey } from './text.ts';
+import { dedupeKey, mergeLocations } from './text.ts';
 import type { Config, RawJob } from './types.ts';
 
 const USAGE = `is-bul (run from the repository root)
@@ -191,7 +191,9 @@ async function fetchAll(): Promise<void> {
   });
 
   const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
-  const sameElsewhere = db.prepare('SELECT id FROM jobs WHERE dedupe_key = ? AND source != ?');
+  // The same role in another source, or in another city of the same source, is one row that lists the cities.
+  const twinOf = db.prepare('SELECT id, location FROM jobs WHERE dedupe_key = ? ORDER BY first_seen, id LIMIT 1');
+  const addCity = db.prepare('UPDATE jobs SET location = ? WHERE id = ?');
   const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
   // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
   const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ?, flags = ? WHERE id = ?');
@@ -239,9 +241,11 @@ async function fetchAll(): Promise<void> {
           continue;
         }
         const key = dedupeKey(job.company, job.title);
-        const twin = sameElsewhere.get(key, job.source) as { id: string } | undefined;
+        const twin = twinOf.get(key) as { id: string; location: string } | undefined;
         if (twin) {
           touch.run(ts, twin.id);
+          const cities = mergeLocations(twin.location, job.location);
+          if (cities !== twin.location) addCity.run(cities, twin.id);
           duplicates++;
           continue;
         }
