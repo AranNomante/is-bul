@@ -60,6 +60,7 @@ In Claude Code:
 | `/tailor <posting>` | CV, cover letter, notes and form answers for one posting. |
 | `/fill <id>` | Fills a tailored posting's application form in the desktop app's built-in browser, after you approve the values. You check it, upload the PDFs and submit. |
 | `/outcome <id>` | Records news about an application: a reply, rejection, interview, offer or a follow-up you sent, with a date and a note. `/outcome silent` lists applications with no news 14 days after applying and writes a follow-up draft into each one's `out/` folder, for you to edit and send. |
+| `/interview <id>` | Interview prep for a posting you applied to: what the company does (from its own site), likely questions with the real examples to answer them, honest answers for your gaps, questions to ask and what not to claim, in `out/<id>/interview.md`. Then, if you want, a mock interview in chat: one question at a time with short feedback. `/interview <id> mock` goes straight to the mock. |
 | `/profile [cv.pdf]` | First setup, or an update when your CV or preferences change. |
 
 A `<posting>` is the id from the last column of is-bul's tables (such as `greenhouse:acme:1234`), a link, or the posting's text pasted in.
@@ -75,6 +76,7 @@ For each tailored posting, a folder `out/<id>/` (every `:` in the id becomes `_`
 | `notes.md` | For you only: which requirements you meet, how the gaps were handled, and what to check before sending. |
 | `form.md` | Suggested answers to the application form, when there is one. Questions only you can answer say `OWNER DECIDES`. |
 | `email.txt` | For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first), to send from your own mail. Without an address you apply on kariyer.net. |
+| `interview.md` | Written by `/interview`, for you only: your prep pack for this posting's interview. |
 
 Changed the Markdown? Run `node src/cli.ts pdf <id>` to rebuild the PDFs.
 
@@ -211,6 +213,7 @@ Claude Code içinde:
 | `/tailor <ilan>` | Tek bir ilan için CV, ön yazı, notlar ve form cevapları. |
 | `/fill <id>` | Uyarlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur. Kontrol etmek, PDF'leri yüklemek ve göndermek sana kalır. |
 | `/outcome <id>` | Bir başvurudan gelen haberi tarih ve notla kaydeder: cevap, ret, mülakat, teklif ya da gönderdiğin bir hatırlatma. `/outcome silent`, başvurudan 14 gün sonra hâlâ haber gelmeyenleri listeler ve her birinin `out/` klasörüne, düzenleyip kendin göndermen için bir hatırlatma taslağı yazar. |
+| `/interview <id>` | Başvurduğun bir ilan için mülakat hazırlığı: şirketin ne yaptığı (kendi sitesinden), olası sorular ve onları cevaplayacağın gerçek örnekler, eksiklerin için dürüst cevaplar, soracağın sorular ve iddia etmemen gerekenler, `out/<id>/interview.md` içinde. İstersen ardından sohbette bir deneme mülakatı: her seferinde bir soru ve kısa geri bildirim. `/interview <id> mock` doğrudan denemeye geçer. |
 | `/profile [cv.pdf]` | İlk kurulum; CV'n ya da tercihlerin değişince güncelleme. |
 
 `<ilan>`, is-bul tablolarının son sütunundaki id (örneğin `greenhouse:acme:1234`), bir link ya da yapıştırılmış ilan metni olabilir.
@@ -226,6 +229,7 @@ Uyarlanan her ilan için bir `out/<id>/` klasörü (id'deki her `:` `_` olur):
 | `notes.md` | Yalnızca senin için: karşıladığın şartlar, eksiklerin nasıl ele alındığı ve göndermeden önce bakılacaklar. |
 | `form.md` | Varsa başvuru formu için önerilen cevaplar. Yalnızca senin cevaplayabileceğin sorularda `OWNER DECIDES` yazar. |
 | `email.txt` | kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) kendi e-postandan göndereceğin bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
+| `interview.md` | `/interview` yazar, yalnızca senin için: bu ilanın mülakatı için hazırlık dosyan. |
 
 Markdown'ı değiştirdin mi? PDF'leri yeniden üretmek için `node src/cli.ts pdf <id>` çalıştır.
 
