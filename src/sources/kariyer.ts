@@ -117,7 +117,7 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
   const db = openDb();
   const rows = db.prepare("SELECT id, description, status FROM jobs WHERE source = 'kariyer'").all() as { id: string; description: string; status: string }[];
   db.close();
-  const stored = new Map(rows.map((r) => [r.id, !r.description.includes('\n\n') && !['skipped', 'rejected'].includes(r.status)]));
+  const stored = new Map(rows.map((r) => [r.id, !r.description.includes('\n\n') && !['skipped', 'rejected', 'closed'].includes(r.status)]));
   const stub = (j: RawJob): boolean | undefined => stored.get(`kariyer:${j.externalId}`);
   const home = norm(config.homeCity);
   const rank = (j: RawJob): number =>

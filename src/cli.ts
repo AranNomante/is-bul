@@ -4,7 +4,9 @@ import { parseArgs } from 'node:util';
 import { openDb, ROOT } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
 import { guard } from './guard.ts';
+import { getOnce } from './http.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, markdownToPdf, parseCheck, pdfPages } from './pdf.ts';
+import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { dedupeKey } from './text.ts';
@@ -27,7 +29,11 @@ const USAGE = `is-bul (run from the repository root)
       Evaluated postings, newest first and best score first among equal ages, with each posting's age in days
       (since first published, or first seen when the source gives no date); --days counts back from the evaluation date.
   node src/cli.ts status <id> <status> [--note "..."]
-      Track an application. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped.
+      Track an application. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped|closed.
+  node src/cli.ts alive <id|url>
+      One request to the posting's source: prints open, closed or unknown with the reason. On a clear closed signal
+      (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice) a posting not yet acted on becomes closed.
+      Stops at the first refusal (403, 429) and never retries; HN, Remotive and Remote OK have no check.
   node src/cli.ts stats
   node src/cli.ts form <id> [--out <file>]
       The application form's questions as JSON (Greenhouse only; other sources have no public form API).
@@ -41,7 +47,7 @@ const LANES = ['core', 'diploma', 'easy'];
 const REMOTE = ['eligible', 'not_eligible', 'unclear', 'onsite_tr', 'onsite_abroad'];
 const VERDICTS = ['apply', 'maybe', 'skip'];
 const REQ_STATUSES = ['met', 'partial', 'missing'];
-const STATUSES = ['new', 'evaluated', 'saved', 'applied', 'interview', 'offer', 'rejected', 'skipped'];
+const STATUSES = ['new', 'evaluated', 'saved', 'applied', 'interview', 'offer', 'rejected', 'skipped', 'closed'];
 
 /** What the triage and check agents write; see docs/evaluation.md. */
 interface Evaluation {
@@ -430,6 +436,34 @@ function setStatus(id: string, status: string): void {
   console.log(`${id} -> ${status}`);
 }
 
+async function alive(ref: string): Promise<void> {
+  const job = db.prepare('SELECT id, source, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
+    | { id: string; source: string; url: string; status: string }
+    | undefined;
+  if (!job) fail(`No posting with id or URL ${ref}`);
+  const request = aliveRequest(job);
+  if (!request) {
+    console.log(`unknown: no closed check for ${job.source}`);
+    return;
+  }
+  let result: Alive;
+  try {
+    const { status, body } = await getOnce(request.url, request.accept);
+    result = judgeAlive(job, status, body);
+  } catch (e) {
+    result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };
+  }
+  // An application keeps its status; only a posting the owner has not acted on becomes closed.
+  let marked = '';
+  if (result.state === 'closed' && ['new', 'evaluated', 'saved'].includes(job.status)) {
+    db.prepare(`UPDATE jobs SET status = 'closed', notes = notes || ? WHERE id = ?`).run(`${now().slice(0, 10)} closed: ${result.reason}\n`, job.id);
+    marked = `; ${job.id} -> closed`;
+  } else if (result.state === 'closed') {
+    marked = `; status ${job.status} kept`;
+  }
+  console.log(`${result.state}: ${result.reason}${marked}`);
+}
+
 function stats(): void {
   const q = (sql: string) => db.prepare(sql).all();
   console.log(
@@ -542,6 +576,9 @@ switch (command) {
     break;
   case 'status':
     setStatus(arg(0, 'status <id> <status>'), arg(1, 'status <id> <status>'));
+    break;
+  case 'alive':
+    await alive(arg(0, 'alive <id|url>'));
     break;
   case 'stats':
     stats();

@@ -81,7 +81,7 @@ Changed the Markdown? Run `node src/cli.ts pdf <id>` to rebuild the PDFs.
 
 - **Score**, 0 to 100: how good a use of your time an application is. One missing critical requirement caps it at 60, two or more at 40.
 - **Verdict**: `apply` (70 or more, and you can work there), `maybe` (45 to 69, or unclear) or `skip`.
-- **Status**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected` or `skipped`. `/apply` sets `applied`, `saved` and `skipped` from your answers; record later news with `node src/cli.ts status <id> interview` (or `offer`, `rejected`).
+- **Status**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected`, `skipped` or `closed`. `/apply` sets `applied`, `saved` and `skipped` from your answers; `closed` comes from `node src/cli.ts alive <id>`, which `/check`, `/tailor` and `/apply` run first, when the source says the posting is gone; record later news with `node src/cli.ts status <id> interview` (or `offer`, `rejected`).
 
 ### What it costs
 
@@ -231,7 +231,7 @@ Markdown'ı değiştirdin mi? PDF'leri yeniden üretmek için `node src/cli.ts p
 
 - **Puan**, 0 ile 100 arası: bir başvurunun zamanına ne kadar değdiği. Eksik bir kritik şart puanı en fazla 60'ta, iki ya da daha fazlası 40'ta tutar.
 - **Karar**: `apply` (70 ve üstü, ve orada çalışabiliyorsun), `maybe` (45 ile 69 arası ya da belirsiz) ya da `skip`.
-- **Durum**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected` ya da `skipped`. `/apply` cevaplarına göre `applied`, `saved` ve `skipped` verir; sonraki gelişmeleri `node src/cli.ts status <id> interview` (ya da `offer`, `rejected`) ile kaydedersin.
+- **Durum**: `new`, `evaluated`, `saved`, `applied`, `interview`, `offer`, `rejected`, `skipped` ya da `closed`. `/apply` cevaplarına göre `applied`, `saved` ve `skipped` verir; `closed`, kaynak ilanın kalktığını söylediğinde `/check`, `/tailor` ve `/apply`'ın önce çalıştırdığı `node src/cli.ts alive <id>` komutundan gelir; sonraki gelişmeleri `node src/cli.ts status <id> interview` (ya da `offer`, `rejected`) ile kaydedersin.
 
 ### Maliyeti
 
