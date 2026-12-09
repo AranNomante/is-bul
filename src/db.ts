@@ -1,12 +1,13 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { guard, type PostingText } from './guard.ts';
 
 export const ROOT = join(import.meta.dirname, '..');
 
-export function openDb(): DatabaseSync {
+export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
   mkdirSync(join(ROOT, 'data', 'tmp'), { recursive: true });
-  const db = new DatabaseSync(join(ROOT, 'data', 'isbul.db'));
+  const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS jobs (
@@ -26,7 +27,8 @@ export function openDb(): DatabaseSync {
       status TEXT NOT NULL DEFAULT 'new',
       notes TEXT NOT NULL DEFAULT '',
       first_seen TEXT NOT NULL,
-      last_seen TEXT NOT NULL
+      last_seen TEXT NOT NULL,
+      flags TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS jobs_dedupe ON jobs (dedupe_key);
     CREATE TABLE IF NOT EXISTS evaluations (
@@ -45,5 +47,29 @@ export function openDb(): DatabaseSync {
       last_run TEXT NOT NULL
     );
   `);
+  addFlags(db);
   return db;
+}
+
+/**
+ * `jobs.flags` holds what the integrity check in guard.ts found, joined with "; " ('' when nothing). A database made before
+ * it gets the column, and its stored postings get the check once, so none reaches triage unchecked.
+ */
+function addFlags(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
+  if (columns.some((c) => c.name === 'flags')) return;
+  db.exec('BEGIN');
+  try {
+    db.exec(`ALTER TABLE jobs ADD COLUMN flags TEXT NOT NULL DEFAULT ''`);
+    const rows = db.prepare('SELECT id, company, title, location, description, salary FROM jobs').all() as unknown as (PostingText & { id: string })[];
+    const update = db.prepare('UPDATE jobs SET company = ?, title = ?, location = ?, description = ?, salary = ?, flags = ? WHERE id = ?');
+    for (const r of rows) {
+      const { job, flags } = guard(r);
+      update.run(job.company, job.title, job.location, job.description, job.salary, flags.join('; '), r.id);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 }

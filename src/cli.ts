@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
+import { guard } from './guard.ts';
 import { fillContact, findBrowser, findPandoc, markdownToPdf, pdfPages } from './pdf.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
@@ -12,12 +13,13 @@ import type { Config, RawJob } from './types.ts';
 const USAGE = `is-bul (run from the repository root)
 
   node src/cli.ts fetch [--only <source key>] [--force]
-      Fetch every source, pre-filter (age, blocked companies, AI interviews, location, lane), store new postings;
-      then delete stored postings not yet acted on that the pre-filter now drops.
-  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--chars 3500] [--out <file>]
-      Untriaged postings as JSON, most relevant first.
+      Fetch every source, remove invisible characters and flag hidden text or lines addressed to an AI, pre-filter
+      (age, blocked companies, AI interviews, location, lane), store new postings; then delete stored postings not yet
+      acted on that the pre-filter now drops, and list the flagged postings waiting for triage.
+  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--chars 3500] [--flagged] [--out <file>]
+      Untriaged postings as JSON, most relevant first; flagged postings only with --flagged, after the owner allows it.
   node src/cli.ts show <id|url> [--out <file>]
-      One posting with its evaluation, as JSON.
+      One posting with its evaluation and flags, as JSON.
       With --out, pending and show write the JSON to the file and print one line.
   node src/cli.ts save-evals <file.json>
       Store evaluations: a JSON array, or one object.
@@ -75,6 +77,7 @@ const { values: opts, positionals: args } = parseArgs({
     days: { type: 'string' },
     json: { type: 'boolean' },
     note: { type: 'string' },
+    flagged: { type: 'boolean' },
   },
 });
 for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
@@ -184,11 +187,11 @@ async function fetchAll(): Promise<void> {
   const sameElsewhere = db.prepare('SELECT id FROM jobs WHERE dedupe_key = ? AND source != ?');
   const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
   // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
-  const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ? WHERE id = ?');
+  const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ?, flags = ? WHERE id = ?');
   const dropEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
   const insert = db.prepare(`INSERT INTO jobs
-    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen, flags)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const logRun = db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
     ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run`);
 
@@ -208,7 +211,9 @@ async function fetchAll(): Promise<void> {
     let duplicates = 0;
     let filled = 0;
     transaction(() => {
-      for (const job of o.jobs) {
+      for (const raw of o.jobs) {
+        // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
+        const { job, flags } = guard(raw);
         const pf = prefilter(job, config);
         if (!pf) continue;
         kept++;
@@ -221,7 +226,7 @@ async function fetchAll(): Promise<void> {
             // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
             const retriage = old.status === 'new' || old.status === 'evaluated';
             if (retriage) dropEval.run(id);
-            fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, id);
+            fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, flags.join('; '), id);
             filled++;
           }
           continue;
@@ -249,6 +254,7 @@ async function fetchAll(): Promise<void> {
           pf.relevance,
           ts,
           ts,
+          flags.join('; '),
         );
         fresh++;
       }
@@ -263,7 +269,15 @@ async function fetchAll(): Promise<void> {
   const { n } = db
     .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE e.job_id IS NULL AND j.status = 'new'`)
     .get() as { n: number };
-  console.log(`\n${added} new postings; ${n} waiting for triage.${removed}`);
+  const flagged = db
+    .prepare(`SELECT j.id, j.company, j.title, j.flags FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
+      WHERE e.job_id IS NULL AND j.status = 'new' AND j.flags != '' ORDER BY j.first_seen DESC`)
+    .all() as unknown as { id: string; company: string; title: string; flags: string }[];
+  if (flagged.length) {
+    console.log(`\nFLAGGED, left out of triage until the owner allows it (pending --flagged): ${flagged.length}`);
+    for (const f of flagged) console.log(`  ${f.id} ${f.company} - ${f.title}: ${f.flags}`);
+  }
+  console.log(`\n${added} new postings; ${n} waiting for triage${flagged.length ? `, ${flagged.length} of them flagged` : ''}.${removed}`);
 }
 
 /** Prints JSON, or with --out writes it to a file and prints one line, so a subagent can read it without it passing through the caller. */
@@ -282,10 +296,10 @@ function pending(): void {
   const rows = db
     .prepare(`SELECT j.id, j.company, j.title, j.location, j.lane_hint AS laneHint, j.salary, j.posted_at AS postedAt, j.url, j.description
       FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
-      WHERE e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1)
+      WHERE e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1) AND (?4 OR j.flags = '')
       ORDER BY j.relevance DESC, j.first_seen DESC
       LIMIT ?2 OFFSET ?3`)
-    .all(opts.lane ?? null, int(opts.limit, 10), int(opts.offset, 0));
+    .all(opts.lane ?? null, int(opts.limit, 10), int(opts.offset, 0), opts.flagged ? 1 : 0);
   for (const r of rows) {
     const d = String(r.description);
     if (d.length > chars) r.description = `${d.slice(0, chars)} [...]`;
@@ -298,7 +312,7 @@ function show(ref: string): void {
   if (!job) fail(`No posting with id or URL ${ref}`);
   const evaluation = db.prepare('SELECT * FROM evaluations WHERE job_id = ?').get(String(job.id));
   if (evaluation) evaluation.requirements = JSON.parse(String(evaluation.requirements));
-  emit({ ...job, evaluation: evaluation ?? null }, `${job.company} - ${job.title}`);
+  emit({ ...job, evaluation: evaluation ?? null }, `${job.company} - ${job.title}${job.flags ? ` (FLAGGED: ${job.flags})` : ''}`);
 }
 
 function validate(v: unknown): string | null {
