@@ -1,5 +1,5 @@
 export type Lane = 'core' | 'diploma' | 'easy';
-export type SourceName = 'greenhouse' | 'lever' | 'ashby' | 'remotive' | 'remoteok' | 'himalayas' | 'hn' | 'kariyer';
+export type SourceName = 'greenhouse' | 'lever' | 'ashby' | 'remotive' | 'remoteok' | 'himalayas' | 'hn' | 'kariyer' | 'websearch';
 
 /** A posting as a source adapter returns it, before filtering and storage. */
 export interface RawJob {

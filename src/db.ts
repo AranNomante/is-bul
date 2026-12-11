@@ -1,12 +1,13 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { guard, type PostingText } from './guard.ts';
 
 export const ROOT = join(import.meta.dirname, '..');
 
-export function openDb(): DatabaseSync {
+export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
   mkdirSync(join(ROOT, 'data', 'tmp'), { recursive: true });
-  const db = new DatabaseSync(join(ROOT, 'data', 'isbul.db'));
+  const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS jobs (
@@ -26,7 +27,9 @@ export function openDb(): DatabaseSync {
       status TEXT NOT NULL DEFAULT 'new',
       notes TEXT NOT NULL DEFAULT '',
       first_seen TEXT NOT NULL,
-      last_seen TEXT NOT NULL
+      last_seen TEXT NOT NULL,
+      flags TEXT NOT NULL DEFAULT '',
+      applied_at TEXT
     );
     CREATE INDEX IF NOT EXISTS jobs_dedupe ON jobs (dedupe_key);
     CREATE TABLE IF NOT EXISTS evaluations (
@@ -44,6 +47,58 @@ export function openDb(): DatabaseSync {
       source_key TEXT PRIMARY KEY,
       last_run TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY,
+      job_id TEXT NOT NULL REFERENCES jobs (id),
+      kind TEXT NOT NULL,
+      date TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS events_job ON events (job_id);
   `);
+  addFlags(db);
+  addAppliedAt(db);
   return db;
+}
+
+/**
+ * The stored posting a new one repeats (same `dedupeKey`: company and title), in any source or city: the first one seen. A
+ * closed posting is no twin, so a role reposted after it closed comes back as a new posting.
+ */
+export function twinLookup(db: DatabaseSync): (key: string) => { id: string; location: string } | undefined {
+  const q = db.prepare(`SELECT id, location FROM jobs WHERE dedupe_key = ? AND status != 'closed' ORDER BY first_seen, id LIMIT 1`);
+  return (key) => q.get(key) as { id: string; location: string } | undefined;
+}
+
+/**
+ * `jobs.applied_at` is when `status <id> applied` first ran; `outcome --silent` counts from it. A database made before it
+ * gets the column empty, with no row changed: its applications fall back to their evaluation date.
+ */
+function addAppliedAt(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
+  if (!columns.some((c) => c.name === 'applied_at')) db.exec('ALTER TABLE jobs ADD COLUMN applied_at TEXT');
+}
+
+/**
+ * `jobs.flags` holds what the integrity check in guard.ts found, joined with "; " ('' when nothing). A database made before
+ * it gets the column, and its stored postings get the check once, so none reaches triage unchecked.
+ */
+function addFlags(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
+  if (columns.some((c) => c.name === 'flags')) return;
+  db.exec('BEGIN');
+  try {
+    db.exec(`ALTER TABLE jobs ADD COLUMN flags TEXT NOT NULL DEFAULT ''`);
+    const rows = db.prepare('SELECT id, company, title, location, description, salary FROM jobs').all() as unknown as (PostingText & { id: string })[];
+    const update = db.prepare('UPDATE jobs SET company = ?, title = ?, location = ?, description = ?, salary = ?, flags = ? WHERE id = ?');
+    for (const r of rows) {
+      const { job, flags } = guard(r);
+      update.run(job.company, job.title, job.location, job.description, job.salary, flags.join('; '), r.id);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 }

@@ -76,6 +76,14 @@ const COMPANY_SUFFIX = /[,.]?\s+(inc|llc|ltd|limited|gmbh|corp|corporation|plc|b
 export const dedupeKey = (company: string, title: string): string =>
   `${slug(company.trim().replace(COMPANY_SUFFIX, ''))}:${slug(title)}`;
 
+/** Adds a city to a stored location list ("; " separated) unless it is there already, ignoring case. */
+export function mergeLocations(stored: string, incoming: string): string {
+  const have = stored.split('; ').map((l) => l.trim()).filter(Boolean);
+  const add = incoming.trim();
+  if (!add || have.some((l) => norm(l) === norm(add))) return stored;
+  return [...have, add].join('; ');
+}
+
 export const unique = (xs: (string | null | undefined)[]): string[] => [
   ...new Set(xs.map((x) => x?.trim()).filter((x): x is string => !!x)),
 ];

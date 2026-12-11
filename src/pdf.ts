@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { escapeRe } from './text.ts';
+import { escapeRe, norm, words } from './text.ts';
 import type { Contact } from './types.ts';
 
 /** The placeholders cv-tailor writes, with the `contact` field of config.json that fills each. */
@@ -52,6 +52,84 @@ export function pdfPages(bytes: Buffer): number | null {
     if (count) pages = Math.max(pages ?? 0, Number(count[1]));
   }
   return pages;
+}
+
+const MONTHS = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|ocak|şub|mart|nis|mayıs|haz|tem|ağu|eyl|eki|kas|ara';
+// A month and year ("Mar 2021", "Mart 2021") or a bare year, in the order the CV gives them.
+const DATE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:(?:${MONTHS})[\p{L}]*\.?\s+)?(?:19|20)\d{2}(?!\d)`, 'giu');
+
+/** The text as an ATS would compare it: ligatures folded, case, quotes, dashes and whitespace levelled. */
+const flat = (s: string): string =>
+  norm(s.normalize('NFKC').replace(/­/g, ''))
+    .replace(/ı/g, 'i')
+    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[‐-―]/g, '-')
+    .replace(/\s+/g, ' ').trim();
+
+/** A Markdown line as it reads once printed: links, emphasis and code marks taken off. */
+const plain = (s: string): string => s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '').trim();
+
+/** Each item must come after the one before it; one found only earlier is out of order, one found nowhere is missing. */
+function inOrder(items: string[], haystack: string): { missing: string[]; outOfOrder: string[] } {
+  const missing: string[] = [];
+  const outOfOrder: string[] = [];
+  let pos = 0;
+  for (const item of items) {
+    const want = flat(item);
+    const at = haystack.indexOf(want, pos);
+    if (at >= 0) pos = at + want.length;
+    else (haystack.includes(want) ? outOfOrder : missing).push(item);
+  }
+  return { missing: [...new Set(missing)], outOfOrder: [...new Set(outOfOrder)] };
+}
+
+const quoted = (xs: string[]): string => xs.map((x) => `"${x}"`).join(', ');
+
+/**
+ * What an ATS would lose from a CV PDF, read from the text `pdftotext -layout` gives back: the name, the section and role headings
+ * and the dates, each of which must appear in the order the Markdown has them; the contact details the CV holds; and the keywords of
+ * `keywords` that the posting names, split into those lost between the Markdown and the PDF and those the CV never had. Empty when
+ * nothing is wrong. `markdown` is the CV after `fillContact`.
+ */
+export function parseCheck(markdown: string, extracted: string, options: { contact?: Contact; posting?: string; keywords?: string[] } = {}): string[] {
+  const problems: string[] = [];
+  const text = flat(extracted);
+  const name = markdown.match(/^#[ \t]+(.+)$/m)?.[1];
+  const headings = [...markdown.matchAll(/^#{2,3}[ \t]+(.+)$/gm)].map((m) => plain(m[1]));
+  const sequences: [string, string[]][] = [
+    ['name and headings', [...(name ? [plain(name)] : []), ...headings]],
+    ['dates', markdown.match(DATE) ?? []],
+  ];
+  for (const [label, items] of sequences) {
+    const { missing, outOfOrder } = inOrder(items, text);
+    if (missing.length) problems.push(`${label} missing from the PDF text: ${quoted(missing)}`);
+    if (outOfOrder.length) problems.push(`${label} out of reading order in the PDF text: ${quoted(outOfOrder)}`);
+  }
+  const digits = (s: string): string => s.replace(/\D/g, '');
+  const lost = Object.values(PLACEHOLDERS).flatMap((field) => {
+    const value = options.contact?.[field];
+    if (!value || !markdown.includes(value)) return [];
+    return (field === 'phone' ? digits(extracted).includes(digits(value)) : text.includes(flat(value))) ? [] : [field];
+  });
+  if (lost.length) problems.push(`contact details missing from the PDF text: ${lost.join(', ')}`);
+  const has = (haystack: string, term: string): boolean => words(escapeRe(flat(term))).test(haystack);
+  const posting = flat(options.posting ?? '');
+  const terms = (options.keywords ?? []).filter((k) => has(posting, k));
+  const doc = flat(markdown);
+  const lostTerms = terms.filter((k) => has(doc, k) && !has(text, k));
+  const absentTerms = terms.filter((k) => !has(doc, k));
+  if (lostTerms.length) problems.push(`posting terms on the CV but missing from the PDF text: ${quoted(lostTerms)}`);
+  if (absentTerms.length) problems.push(`posting terms not on the CV (a gap, or add them if they are true): ${quoted(absentTerms)}`);
+  return problems;
+}
+
+/** pdftotext (poppler) on PATH, or null. */
+export function findPdftotext(): string | null {
+  return findExecutable(['pdftotext.exe', 'pdftotext'], pathDirs());
+}
+
+/** The text of a PDF in reading order, as `pdftotext -layout` gives it. */
+export function extractPdfText(pdf: string, pdftotext: string): string {
+  return execFileSync(pdftotext, ['-layout', '-enc', 'UTF-8', pdf, '-'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
 /** `Ada-Lovelace-CV.pdf` rather than `cv.pdf`: recruiters and ATSs see the file name. ASCII only, for older ATSs. */
@@ -113,7 +191,7 @@ export function findBrowser(): string | null {
  * Turns `<name>.md` in `folder` into `<name>.pdf`: contact placeholders filled from config.json, then pandoc to HTML, then a
  * headless browser prints it. The Markdown file is left as it is; the filled HTML goes to `tmpDir`.
  */
-export function markdownToPdf(folder: string, name: 'cv' | 'cover-letter', contact: Contact | undefined, tmpDir: string, tools: { pandoc: string; browser: string }): { pdf: string; missing: string[]; leftovers: string[] } {
+export function markdownToPdf(folder: string, name: 'cv' | 'cover-letter', contact: Contact | undefined, tmpDir: string, tools: { pandoc: string; browser: string }): { pdf: string; filled: string; missing: string[]; leftovers: string[] } {
   const { text, missing } = fillContact(readFileSync(join(folder, `${name}.md`), 'utf8'), contact);
   const md = join(tmpDir, `pdf-${name}.md`);
   const html = join(tmpDir, `pdf-${name}.html`);
@@ -124,5 +202,5 @@ export function markdownToPdf(folder: string, name: 'cv' | 'cover-letter', conta
   const pdf = join(folder, pdfName(contact?.name, name));
   execFileSync(tools.browser, ['--headless', '--disable-gpu', '--no-pdf-header-footer', `--print-to-pdf=${pdf}`, html], { stdio: 'ignore' });
   if (!existsSync(pdf)) throw new Error(`The browser wrote no ${pdf}`);
-  return { pdf, missing, leftovers: leftovers(text) };
+  return { pdf, filled: text, missing, leftovers: leftovers(text) };
 }

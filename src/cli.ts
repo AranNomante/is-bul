@@ -1,23 +1,36 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { openDb, ROOT } from './db.ts';
+import { openDb, ROOT, twinLookup } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
-import { fillContact, findBrowser, findPandoc, markdownToPdf, pdfPages } from './pdf.ts';
+import { guard } from './guard.ts';
+import { getOnce } from './http.ts';
+import { appliedPostings } from './inbox.ts';
+import { checkMail, readAndDelete } from './mail.ts';
+import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
+import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, markdownToPdf, parseCheck, pdfPages } from './pdf.ts';
+import { renderDashboard, reportData, STATUSES } from './report.ts';
+import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
-import { dedupeKey } from './text.ts';
+import { parseWebResults } from './sources/websearch.ts';
+import { dedupeKey, mergeLocations } from './text.ts';
 import type { Config, RawJob } from './types.ts';
+import { evalRows, GOOD_FIT_SCORE, rankGaps } from './upskill.ts';
 
 const USAGE = `is-bul (run from the repository root)
 
   node src/cli.ts fetch [--only <source key>] [--force]
-      Fetch every source, pre-filter (age, blocked companies, AI interviews, location, lane), store new postings;
-      then delete stored postings not yet acted on that the pre-filter now drops.
-  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--chars 3500] [--out <file>]
-      Untriaged postings as JSON, most relevant first.
+      Fetch every source, remove invisible characters and flag hidden text or lines addressed to an AI, pre-filter
+      (age, blocked companies, AI interviews, location, lane), store new postings; then delete stored postings not yet
+      acted on that the pre-filter now drops, and list the flagged postings waiting for triage.
+  node src/cli.ts websearch-save <file.json>
+      Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
+      only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
+  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--chars 3500] [--flagged] [--out <file>]
+      Untriaged postings as JSON, most relevant first; flagged postings only with --flagged, after the owner allows it.
   node src/cli.ts show <id|url> [--out <file>]
-      One posting with its evaluation, as JSON.
+      One posting with its evaluation and flags, as JSON.
       With --out, pending and show write the JSON to the file and print one line.
   node src/cli.ts save-evals <file.json>
       Store evaluations: a JSON array, or one object.
@@ -25,20 +38,49 @@ const USAGE = `is-bul (run from the repository root)
       Evaluated postings, newest first and best score first among equal ages, with each posting's age in days
       (since first published, or first seen when the source gives no date); --days counts back from the evaluation date.
   node src/cli.ts status <id> <status> [--note "..."]
-      Track an application. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped.
+      Track an application. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped|closed.
+      The first time a posting is marked applied, the date is kept for outcome --silent.
+  node src/cli.ts outcome <id> <kind> [date] [notes...] [--set-status]
+      Record what came of an application. Kind: reply|rejection|interview|offer|followup_sent|other; date YYYY-MM-DD,
+      default today. The status is kept unless --set-status (rejection, offer and interview only) sets the matching one.
+  node src/cli.ts outcome <id>
+      A posting's recorded events, oldest first.
+  node src/cli.ts outcome --silent [days]
+      Applied postings with no event recorded <days> or more days after applying (default 14), with a follow-up draft
+      written to out/<id>/followup.md where that folder exists and holds none. Nothing is ever sent.
+  node src/cli.ts applied [--json]
+      Postings waiting for news (status applied or interview), read-only, for the inbox skill's mail search: applied date
+      (~ when not recorded: the evaluation date), Gmail after: date, URL host and board token, the company's own domains,
+      the To address of out/<id>/email.md, and the events already recorded.
+  node src/cli.ts mail-check <file> [<file>]
+      Checks one employer mail before /reply drafts an answer or /inbox reads it in full: text the reader does not see
+      (hidden by style or attribute, in comments, or only in the plain-text part), invisible characters, lines addressed
+      to an AI (also in attributes, script, style and title), and links whose text shows another site; lists the
+      domains it links to. A .html file is the HTML part, any other the plain text. Only files in data/tmp, and they
+      are deleted after reading: no mail text stays on disk.
+  node src/cli.ts alive <id|url>
+      One request to the posting's source: prints open, closed or unknown with the reason. On a clear closed signal
+      (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice) a posting not yet acted on becomes closed.
+      Stops at the first refusal (403, 429) and never retries; HN, Remotive and Remote OK have no check.
   node src/cli.ts stats
+  node src/cli.ts report [--out <file>]
+      One offline HTML page from the database, read-only: funnel by status, postings by source and lane, score histogram,
+      evaluations and average score per week. Written to out/dashboard.html, or --out; prints the path.
+  node src/cli.ts upskill [--min-score 45] [--limit 30]
+      Requirements marked missing in saved evaluations, read-only: postings at or above --min-score (good fit) where each
+      is missing, how many of those require it, and all postings where it is missing; most good-fit postings first.
   node src/cli.ts form <id> [--out <file>]
       The application form's questions as JSON (Greenhouse only; other sources have no public form API).
   node src/cli.ts pdf <id|folder>
       cv.md and cover-letter.md of out/<id>/ (or the folder) to <Name>-CV.pdf and <Name>-Cover-Letter.pdf,
       contact details filled from config.json, leftover brackets and TODOs and a CV over two pages flagged;
-      email.md, if there, to email.txt with the same contact details; prints where to apply and what to send. Needs pandoc and Chrome or Edge.`;
+      email.md, if there, to email.txt with the same contact details; prints where to apply and what to send.
+      Needs pandoc and Chrome or Edge; with pdftotext it also reads the CV PDF back and reports what an ATS would lose.`;
 
 const LANES = ['core', 'diploma', 'easy'];
 const REMOTE = ['eligible', 'not_eligible', 'unclear', 'onsite_tr', 'onsite_abroad'];
 const VERDICTS = ['apply', 'maybe', 'skip'];
 const REQ_STATUSES = ['met', 'partial', 'missing'];
-const STATUSES = ['new', 'evaluated', 'saved', 'applied', 'interview', 'offer', 'rejected', 'skipped'];
 
 /** What the triage and check agents write; see docs/evaluation.md. */
 interface Evaluation {
@@ -75,6 +117,10 @@ const { values: opts, positionals: args } = parseArgs({
     days: { type: 'string' },
     json: { type: 'boolean' },
     note: { type: 'string' },
+    flagged: { type: 'boolean' },
+    silent: { type: 'boolean' },
+    'set-status': { type: 'boolean' },
+    'min-score': { type: 'string' },
   },
 });
 for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
@@ -131,12 +177,13 @@ function readConfig(): Config {
 }
 
 /**
- * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder) that the pre-filter now drops:
- * older than MAX_AGE_DAYS, a blocked company, an AI interview, or a blocked country. They would only cost triage tokens.
+ * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder, no recorded event) that the
+ * pre-filter now drops: older than MAX_AGE_DAYS, a blocked company, an AI interview, or a blocked country. They would only cost triage tokens.
  */
 function removeDropped(config: Config): string {
   const rows = db
-    .prepare(`SELECT id, company, url, description, location, posted_at FROM jobs WHERE status IN ('new', 'evaluated')`)
+    .prepare(`SELECT id, company, url, description, location, posted_at FROM jobs
+      WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)`)
     .all() as unknown as {
     id: string;
     company: string;
@@ -180,18 +227,6 @@ async function fetchAll(): Promise<void> {
     }
   });
 
-  const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
-  const sameElsewhere = db.prepare('SELECT id FROM jobs WHERE dedupe_key = ? AND source != ?');
-  const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
-  // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
-  const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ? WHERE id = ?');
-  const dropEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
-  const insert = db.prepare(`INSERT INTO jobs
-    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const logRun = db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
-    ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run`);
-
   const ts = now();
   let added = 0;
   for (const o of outcomes) {
@@ -203,67 +238,121 @@ async function fetchAll(): Promise<void> {
       console.log(`${o.key}: ERROR ${o.error}`);
       continue;
     }
-    let kept = 0;
-    let fresh = 0;
-    let duplicates = 0;
-    let filled = 0;
-    transaction(() => {
-      for (const job of o.jobs) {
-        const pf = prefilter(job, config);
-        if (!pf) continue;
-        kept++;
-        const id = `${job.source}:${job.externalId}`;
-        const old = stored.get(id) as { description: string; status: string } | undefined;
-        if (old) {
-          touch.run(ts, id);
-          // Only a description that extends the stored one counts as filled in, not an edited one.
-          if (job.description.length > old.description.length && job.description.startsWith(old.description)) {
-            // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
-            const retriage = old.status === 'new' || old.status === 'evaluated';
-            if (retriage) dropEval.run(id);
-            fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, id);
-            filled++;
-          }
-          continue;
-        }
-        const key = dedupeKey(job.company, job.title);
-        const twin = sameElsewhere.get(key, job.source) as { id: string } | undefined;
-        if (twin) {
-          touch.run(ts, twin.id);
-          duplicates++;
-          continue;
-        }
-        insert.run(
-          id,
-          job.source,
-          job.company,
-          job.title,
-          job.location,
-          job.remote === null ? null : Number(job.remote),
-          job.url,
-          job.description,
-          job.salary,
-          job.postedAt,
-          key,
-          pf.lane,
-          pf.relevance,
-          ts,
-          ts,
-        );
-        fresh++;
-      }
-      logRun.run(o.key, ts);
-    });
-    added += fresh;
-    console.log(
-      `${o.key}: ${o.jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}`,
-    );
+    added += storeJobs(config, o.key, o.jobs, ts);
   }
-  const removed = removeDropped(config);
+  reportPending(added, removeDropped(config));
+}
+
+/**
+ * Stores one source's postings: the integrity check, the pre-filter, then a new row, a filled-in description, or a twin
+ * row's extra city. Prints the source's counts and returns how many postings are new.
+ */
+function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string): number {
+  const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
+  // The same role in another source, or in another city of the same source, is one row that lists the cities.
+  const twinOf = twinLookup(db);
+  const addCity = db.prepare('UPDATE jobs SET location = ? WHERE id = ?');
+  const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
+  // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
+  const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ?, flags = ? WHERE id = ?');
+  const dropEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
+  const insert = db.prepare(`INSERT INTO jobs
+    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen, flags)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const logRun = db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
+    ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run`);
+
+  let kept = 0;
+  let fresh = 0;
+  let duplicates = 0;
+  let filled = 0;
+  transaction(() => {
+    for (const raw of jobs) {
+      // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
+      const { job, flags } = guard(raw);
+      const pf = prefilter(job, config);
+      if (!pf) continue;
+      kept++;
+      const id = `${job.source}:${job.externalId}`;
+      const old = stored.get(id) as { description: string; status: string } | undefined;
+      if (old) {
+        touch.run(ts, id);
+        // Only a description that extends the stored one counts as filled in, not an edited one.
+        if (job.description.length > old.description.length && job.description.startsWith(old.description)) {
+          // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
+          const retriage = old.status === 'new' || old.status === 'evaluated';
+          if (retriage) dropEval.run(id);
+          fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, flags.join('; '), id);
+          filled++;
+        }
+        continue;
+      }
+      const key = dedupeKey(job.company, job.title);
+      const twin = twinOf(key);
+      if (twin) {
+        touch.run(ts, twin.id);
+        const cities = mergeLocations(twin.location, job.location);
+        if (cities !== twin.location) addCity.run(cities, twin.id);
+        duplicates++;
+        continue;
+      }
+      insert.run(
+        id,
+        job.source,
+        job.company,
+        job.title,
+        job.location,
+        job.remote === null ? null : Number(job.remote),
+        job.url,
+        job.description,
+        job.salary,
+        job.postedAt,
+        key,
+        pf.lane,
+        pf.relevance,
+        ts,
+        ts,
+        flags.join('; '),
+      );
+      fresh++;
+    }
+    logRun.run(sourceKey, ts);
+  });
+  console.log(
+    `${sourceKey}: ${jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}`,
+  );
+  return fresh;
+}
+
+/** The postings waiting for triage, the flagged ones listed first, after `fetch` or `websearch-save`. */
+function reportPending(added: number, removed: string): void {
   const { n } = db
     .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE e.job_id IS NULL AND j.status = 'new'`)
     .get() as { n: number };
-  console.log(`\n${added} new postings; ${n} waiting for triage.${removed}`);
+  const flagged = db
+    .prepare(`SELECT j.id, j.company, j.title, j.flags FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
+      WHERE e.job_id IS NULL AND j.status = 'new' AND j.flags != '' ORDER BY j.first_seen DESC`)
+    .all() as unknown as { id: string; company: string; title: string; flags: string }[];
+  if (flagged.length) {
+    console.log(`\nFLAGGED, left out of triage until the owner allows it (pending --flagged): ${flagged.length}`);
+    for (const f of flagged) console.log(`  ${f.id} ${f.company} - ${f.title}: ${f.flags}`);
+  }
+  console.log(`\n${added} new postings; ${n} waiting for triage${flagged.length ? `, ${flagged.length} of them flagged` : ''}.${removed}`);
+}
+
+/** Stores the `web-posting-search` agent's results through the same check, pre-filter and dedupe as `fetch`. */
+function websearchSave(file: string): void {
+  const config = readConfig();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    fail(`${file}: ${e instanceof Error ? e.message : e}`);
+  }
+  if (!Array.isArray(parsed)) fail(`${file}: expected a JSON array of search results`);
+  const { jobs, rejected } = parseWebResults(parsed);
+  if (rejected.length) console.log(`${rejected.length} rejected:\n${rejected.map((r) => `  ${r}`).join('\n')}`);
+  reportPending(storeJobs(config, 'websearch', jobs, now()), '');
 }
 
 /** Prints JSON, or with --out writes it to a file and prints one line, so a subagent can read it without it passing through the caller. */
@@ -282,10 +371,10 @@ function pending(): void {
   const rows = db
     .prepare(`SELECT j.id, j.company, j.title, j.location, j.lane_hint AS laneHint, j.salary, j.posted_at AS postedAt, j.url, j.description
       FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
-      WHERE e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1)
+      WHERE e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1) AND (?4 OR j.flags = '')
       ORDER BY j.relevance DESC, j.first_seen DESC
       LIMIT ?2 OFFSET ?3`)
-    .all(opts.lane ?? null, int(opts.limit, 10), int(opts.offset, 0));
+    .all(opts.lane ?? null, int(opts.limit, 10), int(opts.offset, 0), opts.flagged ? 1 : 0);
   for (const r of rows) {
     const d = String(r.description);
     if (d.length > chars) r.description = `${d.slice(0, chars)} [...]`;
@@ -298,7 +387,7 @@ function show(ref: string): void {
   if (!job) fail(`No posting with id or URL ${ref}`);
   const evaluation = db.prepare('SELECT * FROM evaluations WHERE job_id = ?').get(String(job.id));
   if (evaluation) evaluation.requirements = JSON.parse(String(evaluation.requirements));
-  emit({ ...job, evaluation: evaluation ?? null }, `${job.company} - ${job.title}`);
+  emit({ ...job, evaluation: evaluation ?? null }, `${job.company} - ${job.title}${job.flags ? ` (FLAGGED: ${job.flags})` : ''}`);
 }
 
 function validate(v: unknown): string | null {
@@ -410,9 +499,148 @@ function list(): void {
 function setStatus(id: string, status: string): void {
   if (!STATUSES.includes(status)) fail(`Status must be one of ${STATUSES.join('|')}`);
   const note = opts.note ? `${now().slice(0, 10)} ${status}: ${opts.note}\n` : '';
-  const { changes } = db.prepare('UPDATE jobs SET status = ?, notes = notes || ? WHERE id = ?').run(status, note, id);
+  // The first time a posting is marked applied is kept: `outcome --silent` counts from it.
+  const { changes } = db
+    .prepare(`UPDATE jobs SET status = ?1, notes = notes || ?2,
+      applied_at = CASE WHEN ?1 = 'applied' THEN coalesce(applied_at, ?3) ELSE applied_at END WHERE id = ?4`)
+    .run(status, note, now(), id);
   if (!changes) fail(`No posting with id ${id}`);
   console.log(`${id} -> ${status}`);
+}
+
+/** `outcome <id> <kind> [date] [notes...]`, `outcome <id>` or `outcome --silent [days]`. */
+function outcome(): void {
+  if (opts.silent) {
+    silent(args[0]);
+    return;
+  }
+  const usage = 'outcome <id> [<kind> [date] [notes...] [--set-status]] | outcome --silent [days]';
+  const id = arg(0, usage);
+  if (args.length === 1) {
+    listEvents(id);
+    return;
+  }
+  const kind = arg(1, usage);
+  // Anything starting with a digit is the date, so a mistyped one fails instead of becoming a note.
+  const dated = /^\d/.test(args[2] ?? '');
+  const date = dated ? (args[2] as string) : now().slice(0, 10);
+  const notes = args.slice(dated ? 3 : 2).join(' ');
+  let r: ReturnType<typeof addEvent>;
+  try {
+    r = addEvent(db, id, kind, date, notes, opts['set-status']);
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+  console.log(`${id} ${r.company} - ${r.title}: ${kind} on ${date} recorded${notes ? ` (${notes})` : ''}.`);
+  const target = KIND_STATUS[kind];
+  if (r.after !== r.before) console.log(`Status: ${r.before} -> ${r.after}.`);
+  else if (target && target !== r.before) console.log(`Status kept: ${r.before}. To change it: node src/cli.ts status ${id} ${target}`);
+  else console.log(`Status: ${r.before}.`);
+}
+
+function listEvents(id: string): void {
+  const job = db.prepare('SELECT company, title, status, applied_at FROM jobs WHERE id = ?').get(id) as
+    | { company: string; title: string; status: string; applied_at: string | null }
+    | undefined;
+  if (!job) fail(`No posting with id ${id}`);
+  const rows = db.prepare('SELECT date, kind, notes FROM events WHERE job_id = ? ORDER BY date, id').all(id) as unknown as { date: string; kind: string; notes: string }[];
+  console.log(`${job.company} - ${job.title}: status ${job.status}${job.applied_at ? `, marked applied ${job.applied_at.slice(0, 10)}` : ''}`);
+  if (!rows.length) console.log('No events recorded.');
+  for (const r of rows) console.log(`  ${r.date} ${r.kind.padEnd(13)} ${r.notes}`.trimEnd());
+}
+
+function silent(daysArg: string | undefined): void {
+  const days = int(daysArg, SILENT_DAYS);
+  if (days < 0) fail('Days must be 0 or more');
+  const rows = silentApplications(db, days, now().slice(0, 10));
+  const rule = `no event recorded ${days} or more days after applying (default ${SILENT_DAYS}; outcome --silent <days> for another)`;
+  if (!rows.length) {
+    console.log(`No applied posting with ${rule}.`);
+    return;
+  }
+  const { contact } = readConfig();
+  console.log(`Applied, ${rule}: ${rows.length}`);
+  for (const r of rows) {
+    const { file, result } = writeFollowup(r, outFolder(r.id), contact);
+    const applied = r.estimated ? `applied ~${r.applied} (not recorded: its evaluation date)` : `applied ${r.applied}`;
+    console.log(`  ${r.id} ${r.company} - ${r.title}: ${applied}, ${r.days} day${r.days === 1 ? '' : 's'} ago`);
+    if (result === 'written') console.log(`    draft: ${file}`);
+    else if (result === 'exists') console.log(`    draft already there, left as it is: ${file}`);
+    else console.log(`    no out folder: a draft would go to ${file}; nothing written`);
+  }
+  console.log('Drafts are templates: check the date and address, edit, and send them yourself; is-bul sends nothing.');
+  console.log('After sending one: node src/cli.ts outcome <id> followup_sent');
+}
+
+function applied(): void {
+  const rows = appliedPostings(db, outFolder);
+  if (opts.json) {
+    console.log(JSON.stringify(rows, null, 2));
+    return;
+  }
+  if (!rows.length) {
+    console.log('No posting with status applied or interview.');
+    return;
+  }
+  console.log(`Waiting for news (applied or interview): ${rows.length}`);
+  for (const r of rows) {
+    console.log(`  ${r.id} ${r.status} ${r.estimated ? '~' : ''}${r.applied} ${r.company} - ${r.title}`);
+    const hints = [`after:${r.after}`, `host ${r.host || '-'}`, r.token && `token ${r.token}`, r.domains.length && `domains ${r.domains.join(' ')}`, r.emailTo.length && `to ${r.emailTo.join(' ')}`];
+    const events = r.events.map((e) => `${e.date} ${e.kind}`).join(', ');
+    console.log(`    ${hints.filter(Boolean).join(', ')}${events ? `; events: ${events}` : ''}`);
+  }
+}
+
+/** `mail-check <file> [<file>]`: the files are read and deleted (src/mail.ts); the result is warnings only. */
+function mailCheck(files: string[]): void {
+  if (!files.length || files.length > 2) fail('Usage: node src/cli.ts mail-check <file> [<file>]');
+  let texts: string[];
+  try {
+    texts = readAndDelete(files, join(ROOT, 'data', 'tmp'));
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+  const parts: { html?: string; plain?: string } = {};
+  files.forEach((f, i) => {
+    if (/\.html?$/i.test(f)) parts.html = texts[i];
+    else parts.plain = texts[i];
+  });
+  const { flags, linkHosts } = checkMail(parts);
+  console.log(
+    flags.length
+      ? `mail-check: ${flags.length} flag${flags.length === 1 ? '' : 's'}\n${flags.map((f) => `  - ${f}`).join('\n')}`
+      : 'mail-check: nothing hidden, no invisible characters, no lines addressed to an AI, no misleading links.',
+  );
+  if (linkHosts.length) console.log(`Links go to: ${linkHosts.join(', ')}`);
+  console.log(`Deleted: ${files.join(', ')}`);
+}
+
+async function alive(ref: string): Promise<void> {
+  const job = db.prepare('SELECT id, source, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
+    | { id: string; source: string; url: string; status: string }
+    | undefined;
+  if (!job) fail(`No posting with id or URL ${ref}`);
+  const request = aliveRequest(job);
+  if (!request) {
+    console.log(`unknown: no closed check for ${job.source}`);
+    return;
+  }
+  let result: Alive;
+  try {
+    const { status, body } = await getOnce(request.url, request.accept);
+    result = judgeAlive(job, status, body);
+  } catch (e) {
+    result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };
+  }
+  // An application keeps its status; only a posting the owner has not acted on becomes closed.
+  let marked = '';
+  if (result.state === 'closed' && ['new', 'evaluated', 'saved'].includes(job.status)) {
+    db.prepare(`UPDATE jobs SET status = 'closed', notes = notes || ? WHERE id = ?`).run(`${now().slice(0, 10)} closed: ${result.reason}\n`, job.id);
+    marked = `; ${job.id} -> closed`;
+  } else if (result.state === 'closed') {
+    marked = `; status ${job.status} kept`;
+  }
+  console.log(`${result.state}: ${result.reason}${marked}`);
 }
 
 function stats(): void {
@@ -430,6 +658,26 @@ function stats(): void {
       2,
     ),
   );
+}
+
+function report(): void {
+  const file = resolve(opts.out ?? join(ROOT, 'out', 'dashboard.html'));
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, renderDashboard(reportData(db), now().slice(0, 10)));
+  console.log(`Wrote ${file}`);
+}
+
+function upskill(): void {
+  const minScore = int(opts['min-score'], GOOD_FIT_SCORE);
+  const rows = evalRows(db);
+  const gaps = rankGaps(rows, minScore);
+  const good = rows.filter((r) => r.score >= minScore).length;
+  console.log(`${rows.length} evaluation(s), ${good} good fit (score >= ${minScore}), ${gaps.length} distinct missing requirement(s).`);
+  if (!gaps.length) return;
+  console.log('good critical total  requirement');
+  for (const g of gaps.slice(0, int(opts.limit, 30))) {
+    console.log(`${String(g.good).padStart(4)} ${String(g.critical).padStart(8)} ${String(g.total).padStart(5)}  ${g.req}`);
+  }
 }
 
 /** Folder for a stored posting: `out/<id>/`, with `:` replaced (Windows paths cannot hold it). */
@@ -452,8 +700,8 @@ async function form(id: string): Promise<void> {
 }
 
 function pdf(ref: string): void {
-  const job = db.prepare('SELECT id, company, title, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
-    | { id: string; company: string; title: string; url: string; status: string }
+  const job = db.prepare('SELECT id, company, title, url, status, description FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
+    | { id: string; company: string; title: string; url: string; status: string; description: string }
     | undefined;
   // Absolute, because the headless browser resolves a relative --print-to-pdf path against its own directory.
   const folder = job ? outFolder(job.id) : resolve(ref);
@@ -464,10 +712,12 @@ function pdf(ref: string): void {
   if (!browser) fail('No Chrome or Edge found to print the PDF: install one, or paste the Markdown into Google Docs and download it as PDF');
   const tmp = join(ROOT, 'data', 'tmp');
   mkdirSync(tmp, { recursive: true });
-  const { contact } = readConfig();
+  const { contact, keywords } = readConfig();
+  const pdftotext = findPdftotext();
   const missing = new Set<string>();
   const files: string[] = [];
   const warnings: string[] = [];
+  const parseReport: string[] = [];
   for (const name of ['cv', 'cover-letter'] as const) {
     if (!existsSync(join(folder, `${name}.md`))) continue;
     const out = markdownToPdf(folder, name, contact, tmp, { pandoc, browser });
@@ -476,6 +726,18 @@ function pdf(ref: string): void {
     const pages = name === 'cv' ? pdfPages(readFileSync(out.pdf)) : null;
     if (pages && pages > 2) warnings.push(`the CV runs to ${pages} pages: shorten cv.md to two, then run pdf again`);
     files.push(out.pdf);
+    if (name !== 'cv') continue;
+    // Warnings only: a parse problem never stops pdf.
+    if (!pdftotext) {
+      warnings.push('pdftotext not found, parse check skipped (it comes with poppler, https://poppler.freedesktop.org)');
+      continue;
+    }
+    try {
+      const problems = parseCheck(out.filled, extractPdfText(out.pdf, pdftotext), { contact, posting: job?.description, keywords });
+      parseReport.push(...(problems.length ? problems : ['name, headings, dates and contact details read back in order']));
+    } catch (e) {
+      warnings.push(`parse check skipped: ${e instanceof Error ? e.message : e}`);
+    }
   }
   if (job) console.log(`${job.company} - ${job.title}\nApply at: ${job.url}`);
   console.log(`Send:\n${files.map((f) => `  ${f}`).join('\n')}`);
@@ -490,6 +752,7 @@ function pdf(ref: string): void {
   }
   console.log(`Read before sending: ${join(folder, 'notes.md')}`);
   warnings.forEach((w) => console.log(`WARNING: ${w}`));
+  if (parseReport.length) console.log(`ATS parse check of the CV PDF (pdftotext):\n${parseReport.map((l) => `  - ${l}`).join('\n')}`);
   if (missing.size) console.log(`Left out, not in config.json "contact": ${[...missing].join(' ')}. Add them there and run pdf again to include them`);
   if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) console.log(`After applying: node src/cli.ts status ${job.id} applied`);
 }
@@ -497,6 +760,9 @@ function pdf(ref: string): void {
 switch (command) {
   case 'fetch':
     await fetchAll();
+    break;
+  case 'websearch-save':
+    websearchSave(arg(0, 'websearch-save <file.json>'));
     break;
   case 'pending':
     pending();
@@ -513,8 +779,26 @@ switch (command) {
   case 'status':
     setStatus(arg(0, 'status <id> <status>'), arg(1, 'status <id> <status>'));
     break;
+  case 'outcome':
+    outcome();
+    break;
+  case 'applied':
+    applied();
+    break;
+  case 'mail-check':
+    mailCheck(args);
+    break;
+  case 'alive':
+    await alive(arg(0, 'alive <id|url>'));
+    break;
   case 'stats':
     stats();
+    break;
+  case 'report':
+    report();
+    break;
+  case 'upskill':
+    upskill();
     break;
   case 'form':
     await form(arg(0, 'form <id>'));
