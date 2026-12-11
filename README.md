@@ -58,6 +58,7 @@ In Claude Code:
 | `/scan [lane] [max] [websearch]` | Only the first step: fetch, score and show the best matches. With `websearch` it also searches the web for postings on company career pages and job-application sites that have no adapter. |
 | `/check <posting>` | Requirement check of one posting. |
 | `/tailor <posting>` | CV, cover letter, notes and form answers for one posting. |
+| `/cv [focus] [tr]` | One general CV, tied to no posting, for LinkedIn and quick applications: `cv.md`, its PDF and `notes.md` in `out/general/` (`out/general-backend/` for `/cv backend`; add `tr` for Turkish, in a folder ending in `-tr`), after one review as a recruiter for that kind of role would read it. No cover letter. For a posting that matters, `/tailor` writes a better one. |
 | `/fill <id>` | Fills a tailored posting's application form in the desktop app's built-in browser, after you approve the values. You check it, upload the PDFs and submit. |
 | `/outcome <id>` | Records news about an application: a reply, rejection, interview, offer or a follow-up you sent, with a date and a note. `/outcome silent` lists applications with no news 14 days after applying and writes a follow-up draft into each one's `out/` folder, for you to edit and send. |
 | `/inbox` | Searches your Gmail (through the Gmail connector) for employers' answers to the applications you sent, one narrow search per application, and suggests replies, rejections, interviews and offers to record; records only what you approve and never sends, labels or deletes mail. |
@@ -221,6 +222,7 @@ Claude Code içinde:
 | `/scan [hat] [en fazla] [websearch]` | Yalnızca ilk adım: çeker, puanlar, en iyi eşleşmeleri gösterir. `websearch` ile, adaptörü olmayan şirket kariyer sayfalarında ve başvuru sitelerinde de web araması yapar. |
 | `/check <ilan>` | Tek bir ilanın şart kontrolü. |
 | `/tailor <ilan>` | Tek bir ilan için CV, ön yazı, notlar ve form cevapları. |
+| `/cv [odak] [tr]` | Hiçbir ilana bağlı olmayan, LinkedIn ve hızlı başvurular için tek bir genel CV: `out/general/` içinde `cv.md`, PDF'i ve `notes.md` (`/cv backend` için `out/general-backend/`; Türkçe için `tr` ekle, klasör `-tr` ile biter); o tür bir rol için işe alımcının gözüyle bir kez gözden geçirilir. Ön yazı yok. Önemli bir ilan için `/tailor` daha iyisini yazar. |
 | `/fill <id>` | Uyarlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur. Kontrol etmek, PDF'leri yüklemek ve göndermek sana kalır. |
 | `/outcome <id>` | Bir başvurudan gelen haberi tarih ve notla kaydeder: cevap, ret, mülakat, teklif ya da gönderdiğin bir hatırlatma. `/outcome silent`, başvurudan 14 gün sonra hâlâ haber gelmeyenleri listeler ve her birinin `out/` klasörüne, düzenleyip kendin göndermen için bir hatırlatma taslağı yazar. |
 | `/inbox` | Gönderdiğin başvurulara işverenlerden gelen cevapları Gmail'inde (Gmail bağlayıcısıyla) arar, her başvuru için tek bir dar aramayla; kaydedilecek cevap, ret, mülakat ve teklifleri önerir, yalnızca onayladıklarını kaydeder, hiçbir postayı göndermez, etiketlemez ya da silmez. |

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT, twinLookup } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
@@ -706,7 +706,7 @@ function pdf(ref: string): void {
     | undefined;
   // Absolute, because the headless browser resolves a relative --print-to-pdf path against its own directory.
   const folder = job ? outFolder(job.id) : resolve(ref);
-  if (!existsSync(join(folder, 'cv.md'))) fail(`No cv.md in ${folder}: run /tailor first`);
+  if (!existsSync(join(folder, 'cv.md'))) fail(`No cv.md in ${folder}: run /tailor or /cv first`);
   const pandoc = findPandoc();
   const browser = findBrowser();
   if (!pandoc) fail('pandoc not found: install it (https://pandoc.org/installing.html), or paste the Markdown into Google Docs and download it as PDF');
@@ -742,7 +742,8 @@ function pdf(ref: string): void {
   }
   if (job) console.log(`${job.company} - ${job.title}\nApply at: ${job.url}`);
   console.log(`Send:\n${files.map((f) => `  ${f}`).join('\n')}`);
-  if (!existsSync(join(folder, 'cover-letter.md'))) console.log('No cover letter: the form does not ask for one');
+  // A general CV from /cv (out/general*) never has a cover letter.
+  if (!existsSync(join(folder, 'cover-letter.md')) && !basename(folder).startsWith('general')) console.log('No cover letter: the form does not ask for one');
   if (existsSync(join(folder, 'form.md'))) console.log(`Form answers: ${join(folder, 'form.md')}`);
   if (existsSync(join(folder, 'email.md'))) {
     // An application by email (kariyer.net postings): the same placeholders, filled into a copy the owner sends from their own mail.
