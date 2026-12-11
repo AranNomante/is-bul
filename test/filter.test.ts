@@ -86,7 +86,7 @@ test('laneHint catches the titles AI-training, annotation and support sources us
     'Customer Experience (CX) Specialist',
     'Remote Call Center Agents',
     'English - Turkish Interpreters',
-    'AI Text Validation Specialist (Turkish language)',
+    'AI Text Validation Associate - Turkish',
     'Generative AI Analyst - Turkish (Turkey)',
     'Türkiye | Destek Ekibi Uzmanı',
   ]) {
