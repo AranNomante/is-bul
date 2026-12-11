@@ -126,6 +126,12 @@
     "/is-ilanlari?kw=backend",
     "/is-ilanlari/remote?rem=true&kw=yaz%C4%B1l%C4%B1m"
   ],
+  "freehireSearches": ["backend", "full stack OR fullstack", "data engineer", "node.js OR typescript"],
+  "linkedinSearches": [
+    { "keywords": "backend developer", "location": "Turkey" },
+    { "keywords": "software engineer", "location": "Turkey" },
+    { "keywords": "backend engineer", "location": "European Union", "remote": true }
+  ],
   "companies": [
     { "name": "GitLab", "ats": "greenhouse", "token": "gitlab" },
     { "name": "Supabase", "ats": "ashby", "token": "supabase" }

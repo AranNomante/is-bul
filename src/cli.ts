@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { openDb, ROOT, twinLookup } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
 import { guard } from './guard.ts';
-import { getOnce } from './http.ts';
+import { getStatus } from './http.ts';
 import { appliedPostings } from './inbox.ts';
 import { checkMail, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
@@ -60,8 +60,9 @@ const USAGE = `is-bul (run from the repository root)
       are deleted after reading: no mail text stays on disk.
   node src/cli.ts alive <id|url>
       One request to the posting's source: prints open, closed or unknown with the reason. On a clear closed signal
-      (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice) a posting not yet acted on becomes closed.
-      Stops at the first refusal (403, 429) and never retries; HN, Remotive and Remote OK have no check.
+      (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice, freehire's closed date) a posting not yet
+      acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403; HN, Remotive, Remote OK and LinkedIn have
+      no check.
   node src/cli.ts stats
   node src/cli.ts report [--out <file>]
       One offline HTML page from the database, read-only: funnel by status, postings by source and lane, score histogram,
@@ -627,7 +628,7 @@ async function alive(ref: string): Promise<void> {
   }
   let result: Alive;
   try {
-    const { status, body } = await getOnce(request.url, request.accept);
+    const { status, body } = await getStatus(request.url, request.accept);
     result = judgeAlive(job, status, body);
   } catch (e) {
     result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };

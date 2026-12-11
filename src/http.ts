@@ -1,23 +1,56 @@
-const HEADERS = { 'User-Agent': 'is-bul/0.1 (personal job search)', Accept: 'application/json' };
+import { setTimeout as sleep } from 'node:timers/promises';
+
+// The usual form of a crawler's user agent: it names the tool and its purpose, and never claims to be a browser.
+const HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (compatible; is-bul/0.1; personal job search)',
+  Accept: 'application/json',
+  'Accept-Language': 'en-US,en;q=0.9,tr;q=0.8',
+};
+
+/** Retries after a 429 or a 5xx, waiting 1, 2, 4 and 8 s (plus up to 0.5 s), or what Retry-After asks if that is 60 s or less. */
+const MAX_RETRIES = 4;
+const MAX_WAIT_MS = 60_000;
+const RETRY_STATUS = (status: number): boolean => status === 429 || status >= 500;
+
+/** How long to wait before retry `attempt` (0-based); null when Retry-After asks for longer than MAX_WAIT_MS. */
+export function retryDelay(attempt: number, retryAfter: string | null, jitter = Math.random()): number | null {
+  const seconds = retryAfter === null ? NaN : Number(retryAfter);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000 <= MAX_WAIT_MS ? seconds * 1000 : null;
+  return Math.min(1000 * 2 ** attempt, 8000) + Math.floor(jitter * 500);
+}
+
+/**
+ * One GET, retried with backoff after a 429 or a 5xx (rate limit or a busy server), and once after a network failure:
+ * some hosts (Lever's API) often time out while connecting on the first try. A 403 is never retried: kariyer.net's bot
+ * check answers with one, and it must not be pushed.
+ */
+export async function request(url: string, accept: string, wait: (ms: number) => Promise<unknown> = sleep): Promise<Response> {
+  const get = () => fetch(url, { headers: { ...HEADERS, Accept: accept }, signal: AbortSignal.timeout(30_000) });
+  for (let attempt = 0; ; attempt++) {
+    const res = await get().catch(get);
+    if (!RETRY_STATUS(res.status) || attempt === MAX_RETRIES) return res;
+    const delay = retryDelay(attempt, res.headers.get('retry-after'));
+    if (delay === null) return res;
+    await res.body?.cancel();
+    await wait(delay);
+  }
+}
 
 export async function getJson<T>(url: string): Promise<T> {
-  const get = () => fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(30_000) });
-  // One retry on a network failure: some hosts (Lever's API) often time out while connecting on the first try.
-  const res = await get().catch(get);
+  const res = await request(url, 'application/json');
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
   return (await res.json()) as T;
 }
 
-/** One request without the retry, and the status whatever it is: `alive` reads a 404 as an answer and stops at a refusal. */
-export async function getOnce(url: string, accept: string): Promise<{ status: number; body: string }> {
-  const res = await fetch(url, { headers: { ...HEADERS, Accept: accept }, signal: AbortSignal.timeout(30_000) });
+/** The status whatever it is, after the same retries: `alive` reads a 404 as an answer and stops at a refusal. */
+export async function getStatus(url: string, accept: string): Promise<{ status: number; body: string }> {
+  const res = await request(url, accept);
   return { status: res.status, body: await res.text() };
 }
 
 /** An HTML page, for sources without a JSON API. */
 export async function getText(url: string): Promise<string> {
-  const get = () => fetch(url, { headers: { ...HEADERS, Accept: 'text/html' }, signal: AbortSignal.timeout(30_000) });
-  const res = await get().catch(get);
+  const res = await request(url, 'text/html');
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
   return res.text();
 }

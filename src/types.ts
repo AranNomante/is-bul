@@ -1,5 +1,5 @@
 export type Lane = 'core' | 'diploma' | 'easy';
-export type SourceName = 'greenhouse' | 'lever' | 'ashby' | 'remotive' | 'remoteok' | 'himalayas' | 'hn' | 'kariyer' | 'websearch';
+export type SourceName = 'greenhouse' | 'lever' | 'ashby' | 'remotive' | 'remoteok' | 'himalayas' | 'hn' | 'kariyer' | 'freehire' | 'linkedin' | 'websearch';
 
 /** A posting as a source adapter returns it, before filtering and storage. */
 export interface RawJob {
@@ -43,6 +43,10 @@ export interface Config {
   keywords: string[];
   /** kariyer.net search paths, one page each; robots.txt allows `/is-ilanlari` with `?kw=`. */
   kariyerSearches: string[];
+  /** freehire.me search queries (`q`, up to 5 alternatives joined by OR), at most 6; postings open to Turkey only. */
+  freehireSearches?: string[];
+  /** LinkedIn guest job searches, at most 6. Optional: without them LinkedIn is not fetched. */
+  linkedinSearches?: LinkedinSearch[];
   companies: Company[];
   /**
    * Companies whose postings are never stored: AI-interview talent pools, gig platforms, slow talent marketplaces.
@@ -58,6 +62,13 @@ export interface Config {
   application?: ApplicationRules;
   /** Optional: fills the placeholders in tailored CVs and cover letters when `pdf` makes the PDFs. Never sent to an agent. */
   contact?: Contact;
+}
+
+/** One LinkedIn guest search: `location` as LinkedIn names places ("Turkey", "European Union"); `remote` adds the remote filter. */
+export interface LinkedinSearch {
+  keywords: string;
+  location: string;
+  remote?: boolean;
 }
 
 export interface BlockedCompany {
