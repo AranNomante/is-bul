@@ -70,6 +70,14 @@ test('laneHint sorts titles into lanes and drops the rest', () => {
   assert.equal(laneHint('Multiple roles', config, 'We are hiring a Data Engineer and a QA lead'), 'core');
 });
 
+test('laneHint treats a lane with no terms as turned off', () => {
+  const noEasy = { ...config, lanes: { ...config.lanes, easy: [] } };
+  assert.equal(laneHint('Customer Support Specialist', noEasy), null);
+  assert.equal(laneHint('Acme Widget Polisher', noEasy), null);
+  assert.equal(laneHint('Software Engineer - AI Trainer', noEasy), null);
+  assert.equal(laneHint('Senior Backend Engineer', noEasy), 'core');
+});
+
 test('laneHint catches the titles AI-training, annotation and support sources use', () => {
   for (const title of [
     'Python Coding Specialist - Freelance AI Trainer Project',

@@ -46,7 +46,7 @@ is-bul sorts jobs into three lanes:
 | `diploma` | Other work your degrees qualify you for, career changes included. |
 | `easy` | Remote work that truly needs no experience, such as support, language or data work. |
 
-`/apply core` runs one lane; `/apply` runs all three. `/profile` picks the job-title words of each lane from your CV and answers; you can change them in `config.json`.
+`/apply core` runs one lane; `/apply` runs all three. `/profile` picks the job-title words of each lane from your CV and answers; you can change them in `config.json`. A lane with an empty list is turned off.
 
 ### Commands
 

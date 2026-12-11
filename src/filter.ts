@@ -11,7 +11,8 @@ function compile(rules: LaneRules): { lanes: [Lane, RegExp][]; exclude: RegExp }
   let c = compiled.get(rules);
   if (!c) {
     c = {
-      lanes: LANE_ORDER.map((lane) => [lane, words(rules.lanes[lane].join('|'))]),
+      // A lane with no terms is turned off: an empty alternation would match every title.
+      lanes: LANE_ORDER.filter((lane) => rules.lanes[lane].length > 0).map((lane) => [lane, words(rules.lanes[lane].join('|'))]),
       exclude: words(rules.excludeTitles.join('|')),
     };
     compiled.set(rules, c);
@@ -52,7 +53,8 @@ export function laneHint(title: string, rules: LaneRules, extra = ''): Lane | nu
   const match = (text: string): Lane | undefined => lanes.find(([, re]) => re.test(text))?.[0];
   const t = norm(title);
   if (exclude.test(t)) return null;
-  return AI_GIG.test(t) ? 'easy' : (match(t) ?? match(norm(extra)) ?? null);
+  if (AI_GIG.test(t)) return lanes.some(([lane]) => lane === 'easy') ? 'easy' : null;
+  return match(t) ?? match(norm(extra)) ?? null;
 }
 
 // Places that on their own make a posting reachable from Turkey ("tr" is Lever's country code).
