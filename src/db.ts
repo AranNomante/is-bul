@@ -63,6 +63,15 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
 }
 
 /**
+ * The stored posting a new one repeats (same `dedupeKey`: company and title), in any source or city: the first one seen. A
+ * closed posting is no twin, so a role reposted after it closed comes back as a new posting.
+ */
+export function twinLookup(db: DatabaseSync): (key: string) => { id: string; location: string } | undefined {
+  const q = db.prepare(`SELECT id, location FROM jobs WHERE dedupe_key = ? AND status != 'closed' ORDER BY first_seen, id LIMIT 1`);
+  return (key) => q.get(key) as { id: string; location: string } | undefined;
+}
+
+/**
  * `jobs.applied_at` is when `status <id> applied` first ran; `outcome --silent` counts from it. A database made before it
  * gets the column empty, with no row changed: its applications fall back to their evaluation date.
  */

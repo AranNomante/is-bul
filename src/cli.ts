@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { openDb, ROOT } from './db.ts';
+import { openDb, ROOT, twinLookup } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
 import { guard } from './guard.ts';
 import { getOnce } from './http.ts';
@@ -243,7 +243,7 @@ async function fetchAll(): Promise<void> {
 function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string): number {
   const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
   // The same role in another source, or in another city of the same source, is one row that lists the cities.
-  const twinOf = db.prepare('SELECT id, location FROM jobs WHERE dedupe_key = ? ORDER BY first_seen, id LIMIT 1');
+  const twinOf = twinLookup(db);
   const addCity = db.prepare('UPDATE jobs SET location = ? WHERE id = ?');
   const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
   // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
@@ -281,7 +281,7 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
         continue;
       }
       const key = dedupeKey(job.company, job.title);
-      const twin = twinOf.get(key) as { id: string; location: string } | undefined;
+      const twin = twinOf(key);
       if (twin) {
         touch.run(ts, twin.id);
         const cities = mergeLocations(twin.location, job.location);
@@ -629,7 +629,6 @@ function stats(): void {
   );
 }
 
-/** Folder for a stored posting: `out/<id>/`, with `:` replaced (Windows paths cannot hold it). */
 function report(): void {
   const file = resolve(opts.out ?? join(ROOT, 'out', 'dashboard.html'));
   mkdirSync(join(file, '..'), { recursive: true });
@@ -650,6 +649,7 @@ function upskill(): void {
   }
 }
 
+/** Folder for a stored posting: `out/<id>/`, with `:` replaced (Windows paths cannot hold it). */
 function outFolder(id: string): string {
   return join(ROOT, 'out', id.replaceAll(':', '_'));
 }
