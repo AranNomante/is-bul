@@ -14,7 +14,7 @@ Type `/apply` in Claude Code. It walks you through one round:
 
 1. **Find.** It fetches new postings, drops those that cannot fit (too old, a blocked company, a place you cannot work from, and so on) and scores the rest against your CV from 0 to 100. You get a table of the best matches.
 2. **Check.** You pick the ones you like. It goes through each posting's requirements and tells you which you meet, which you partly meet and which you miss.
-3. **Tailor.** You pick again. For each posting it writes a CV, a cover letter, notes for you and suggested answers to the application form, as Markdown and PDF, and tells you where to apply.
+3. **Tailor.** You pick again. For each posting it writes a CV, a cover letter, notes for you and suggested answers to the application form, as Markdown and PDF, and tells you where to apply. A second agent then reads them as the hiring manager would, and its edits are applied once.
 4. **Apply.** You read the files and send the application yourself. Say which ones you sent, and it marks them as applied so they do not come back.
 
 It waits for your answer before every step and never sends anything itself.
@@ -55,13 +55,14 @@ In Claude Code:
 | Command | What it does |
 |---|---|
 | `/apply [lane] [max]` | A whole round, as above. `max` caps how many new postings it scores (default 100). |
-| `/scan [lane] [max]` | Only the first step: fetch, score and show the best matches. |
+| `/scan [lane] [max] [websearch]` | Only the first step: fetch, score and show the best matches. With `websearch` it also searches the web for postings on company career pages and job-application sites that have no adapter. |
 | `/check <posting>` | Requirement check of one posting. |
 | `/tailor <posting>` | CV, cover letter, notes and form answers for one posting. |
 | `/fill <id>` | Fills a tailored posting's application form in the desktop app's built-in browser, after you approve the values. You check it, upload the PDFs and submit. |
 | `/outcome <id>` | Records news about an application: a reply, rejection, interview, offer or a follow-up you sent, with a date and a note. `/outcome silent` lists applications with no news 14 days after applying and writes a follow-up draft into each one's `out/` folder, for you to edit and send. |
 | `/inbox` | Searches your Gmail (through the Gmail connector) for employers' answers to the applications you sent, one narrow search per application, and suggests replies, rejections, interviews and offers to record; records only what you approve and never sends, labels or deletes mail. |
 | `/interview <id>` | Interview prep for a posting you applied to: what the company does (from its own site), likely questions with the real examples to answer them, honest answers for your gaps, questions to ask and what not to claim, in `out/<id>/interview.md`. Then, if you want, a mock interview in chat: one question at a time with short feedback. `/interview <id> mock` goes straight to the mock. |
+| `/upskill [min score]` | Ranks the requirements your saved evaluations mark as missing by how many good-fit postings ask for them, and suggests what to learn first. Writes nothing. |
 | `/profile [cv.pdf]` | First setup, or an update when your CV or preferences change. |
 
 A `<posting>` is the id from the last column of is-bul's tables (such as `greenhouse:acme:1234`), a link, or the posting's text pasted in.
@@ -78,8 +79,11 @@ For each tailored posting, a folder `out/<id>/` (every `:` in the id becomes `_`
 | `form.md` | Suggested answers to the application form, when there is one. Questions only you can answer say `OWNER DECIDES`. |
 | `email.txt` | For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first), to send from your own mail. Without an address you apply on kariyer.net. |
 | `interview.md` | Written by `/interview`, for you only: your prep pack for this posting's interview. |
+| `followup.md` | Written by `/outcome silent` when an application has had no news for 14 days: a follow-up email for you to edit and send. |
 
 Changed the Markdown? Run `node src/cli.ts pdf <id>` to rebuild the PDFs.
+
+For an overview, `node src/cli.ts report` writes `out/dashboard.html`: one page that opens offline, with your postings by status, source and lane, a score histogram and evaluations per week.
 
 ### Scores, verdicts and statuses
 
@@ -96,8 +100,9 @@ Fetching, filtering and tracking use no model. Each other step runs on the model
 | Score 10 new postings | Haiku 5.5 | $0.01–0.02 |
 | Check one posting | Sonnet 5.5 | $0.12–0.18 |
 | Tailor one application | Opus 5.5 | $0.40–0.50 |
+| Review it once, then apply the edits | Sonnet 5.5, then Opus 5.5 | not measured yet |
 
-The session that runs the round costs about as much again: a round that scored 47 postings, checked 4 and tailored 2 came to about $3 in all. On a Claude subscription this counts toward your usage limits instead.
+The session that runs the round costs about as much again: a round that scored 47 postings, checked 4 and tailored 2 came to about $3 in all, before the review step was added. On a Claude subscription this counts toward your usage limits instead.
 
 ### Settings
 
@@ -126,11 +131,11 @@ Stored postings you have not acted on are deleted when they start to match these
 - **No PDF.** Install pandoc and Chrome, Edge or Chromium. Or paste the Markdown into Google Docs (Edit > Paste from Markdown) and download it as PDF.
 - **"the CV runs to 3 pages".** Shorten `cv.md`, then run `node src/cli.ts pdf <id>` again.
 - **"Left out, not in config.json contact".** Add the detail to `contact` in `config.json` (an empty string for one you do not have) and run `pdf` again.
-- **No LinkedIn?** LinkedIn's robots.txt and User Agreement do not allow crawlers, and its job search answers automated requests with a bot check, so is-bul has no LinkedIn source.
+- **No LinkedIn?** LinkedIn's robots.txt and User Agreement do not allow crawlers, and both its job search and its guest jobs API answered a single plain request with HTTP 429 (checked December 2026), so is-bul has no LinkedIn source.
 
 ### Sources
 
-Greenhouse, Lever and Ashby job boards (the companies in your `config.json` watchlist), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), the Hacker News "Who is hiring" thread through Algolia, and [kariyer.net](https://www.kariyer.net).
+Greenhouse, Lever and Ashby job boards (the companies in your `config.json` watchlist), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), the Hacker News "Who is hiring" thread through Algolia, and [kariyer.net](https://www.kariyer.net). With `/scan websearch`, a web search also finds single postings on company career pages and job-application sites (Greenhouse, Lever, Ashby, Workable and others); results on LinkedIn, Indeed and Glassdoor are not stored.
 
 Job data belongs to these sources. Each source has a minimum fetch interval in `src/sources/index.ts`; keep it. Remotive, Remote OK and Himalayas ask for credit and a link back, and Himalayas jobs must be applied to through their own link. kariyer.net allows copying for personal, non-commercial use only and runs a bot check; the adapter stays on paths its robots.txt allows and stops at the first error. `CLAUDE.md` has the details.
 
@@ -138,7 +143,7 @@ This tool is meant for personal, low-volume use. Do not republish fetched postin
 
 ### Privacy
 
-Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to Claude through Claude Code. The contact details in `config.json` go into the PDFs, and to Claude only when `/fill` types them into a form you approved; never to a subagent.
+Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to Claude through Claude Code. With `/inbox`, the mail threads its narrow searches return go to Claude too, through the Gmail connector; nothing from them is kept except the events you approve. The contact details in `config.json` go into the PDFs and follow-up drafts, and to Claude only when `/fill` types them into a form you approved; never to a subagent.
 
 ### For developers
 
@@ -168,7 +173,7 @@ Claude Code'da `/apply` yaz. Seni bir turdan geçirir:
 
 1. **Bul.** Yeni ilanları çeker, uymayacak olanları eler (çok eski, engellenmiş bir şirket, çalışamayacağın bir yer gibi) ve kalanları CV'ne göre 0 ile 100 arasında puanlar. En iyi eşleşmeleri bir tabloda görürsün.
 2. **Kontrol et.** Beğendiklerini seçersin. Her ilanın şartlarını tek tek inceler; hangilerini karşıladığını, hangilerini kısmen karşıladığını, hangilerinin eksik olduğunu söyler.
-3. **Uyarla.** Yine seçersin. Her ilan için bir CV, bir ön yazı, sana notlar ve başvuru formu için önerilen cevaplar yazar (Markdown ve PDF), nereye başvuracağını söyler.
+3. **Uyarla.** Yine seçersin. Her ilan için bir CV, bir ön yazı, sana notlar ve başvuru formu için önerilen cevaplar yazar (Markdown ve PDF), nereye başvuracağını söyler. Ardından ikinci bir agent bunları işe alım yöneticisi gözüyle okur; önerdiği düzeltmeler bir kez uygulanır.
 4. **Başvur.** Dosyaları okur, başvuruyu kendin gönderirsin. Hangilerini gönderdiğini söyle; onları "başvuruldu" diye işaretler, bir daha karşına çıkmazlar.
 
 Her adımdan önce cevabını bekler, hiçbir şeyi kendisi göndermez.
@@ -209,13 +214,14 @@ Claude Code içinde:
 | Komut | Ne yapar |
 |---|---|
 | `/apply [hat] [en fazla]` | Yukarıdaki gibi tam bir tur. `en fazla`, puanlanacak yeni ilan sayısının üst sınırı (varsayılan 100). |
-| `/scan [hat] [en fazla]` | Yalnızca ilk adım: çeker, puanlar, en iyi eşleşmeleri gösterir. |
+| `/scan [hat] [en fazla] [websearch]` | Yalnızca ilk adım: çeker, puanlar, en iyi eşleşmeleri gösterir. `websearch` ile, adaptörü olmayan şirket kariyer sayfalarında ve başvuru sitelerinde de web araması yapar. |
 | `/check <ilan>` | Tek bir ilanın şart kontrolü. |
 | `/tailor <ilan>` | Tek bir ilan için CV, ön yazı, notlar ve form cevapları. |
 | `/fill <id>` | Uyarlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur. Kontrol etmek, PDF'leri yüklemek ve göndermek sana kalır. |
 | `/outcome <id>` | Bir başvurudan gelen haberi tarih ve notla kaydeder: cevap, ret, mülakat, teklif ya da gönderdiğin bir hatırlatma. `/outcome silent`, başvurudan 14 gün sonra hâlâ haber gelmeyenleri listeler ve her birinin `out/` klasörüne, düzenleyip kendin göndermen için bir hatırlatma taslağı yazar. |
 | `/inbox` | Gönderdiğin başvurulara işverenlerden gelen cevapları Gmail'inde (Gmail bağlayıcısıyla) arar, her başvuru için tek bir dar aramayla; kaydedilecek cevap, ret, mülakat ve teklifleri önerir, yalnızca onayladıklarını kaydeder, hiçbir postayı göndermez, etiketlemez ya da silmez. |
 | `/interview <id>` | Başvurduğun bir ilan için mülakat hazırlığı: şirketin ne yaptığı (kendi sitesinden), olası sorular ve onları cevaplayacağın gerçek örnekler, eksiklerin için dürüst cevaplar, soracağın sorular ve iddia etmemen gerekenler, `out/<id>/interview.md` içinde. İstersen ardından sohbette bir deneme mülakatı: her seferinde bir soru ve kısa geri bildirim. `/interview <id> mock` doğrudan denemeye geçer. |
+| `/upskill [en düşük puan]` | Kayıtlı değerlendirmelerin eksik dediği şartları, iyi eşleşen ilanlardan kaçının istediğine göre sıralar ve önce neyi öğrenmen gerektiğini önerir. Hiçbir şey yazmaz. |
 | `/profile [cv.pdf]` | İlk kurulum; CV'n ya da tercihlerin değişince güncelleme. |
 
 `<ilan>`, is-bul tablolarının son sütunundaki id (örneğin `greenhouse:acme:1234`), bir link ya da yapıştırılmış ilan metni olabilir.
@@ -232,8 +238,11 @@ Uyarlanan her ilan için bir `out/<id>/` klasörü (id'deki her `:` `_` olur):
 | `form.md` | Varsa başvuru formu için önerilen cevaplar. Yalnızca senin cevaplayabileceğin sorularda `OWNER DECIDES` yazar. |
 | `email.txt` | kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) kendi e-postandan göndereceğin bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
 | `interview.md` | `/interview` yazar, yalnızca senin için: bu ilanın mülakatı için hazırlık dosyan. |
+| `followup.md` | Bir başvurudan 14 gündür haber gelmediğinde `/outcome silent` yazar: düzenleyip kendin göndereceğin bir hatırlatma e-postası. |
 
 Markdown'ı değiştirdin mi? PDF'leri yeniden üretmek için `node src/cli.ts pdf <id>` çalıştır.
+
+Genel bir bakış için `node src/cli.ts report`, `out/dashboard.html` dosyasını yazar: internetsiz açılan tek bir sayfada ilanların duruma, kaynağa ve hatta göre, puan dağılımı ve haftalık değerlendirmeler.
 
 ### Puan, karar ve durum
 
@@ -250,8 +259,9 @@ Markdown'ı değiştirdin mi? PDF'leri yeniden üretmek için `node src/cli.ts p
 | 10 yeni ilanı puanlamak | Haiku 5.5 | $0,01–0,02 |
 | Bir ilanı kontrol etmek | Sonnet 5.5 | $0,12–0,18 |
 | Bir başvuruyu uyarlamak | Opus 5.5 | $0,40–0,50 |
+| Bir kez gözden geçirip düzeltmeleri uygulamak | Önce Sonnet 5.5, sonra Opus 5.5 | henüz ölçülmedi |
 
-Turu yürüten oturum da yaklaşık bir o kadar tutar: 47 ilanın puanlandığı, 4'ünün kontrol edildiği ve 2'sinin uyarlandığı bir tur toplam yaklaşık $3 tuttu. Claude aboneliğinde bunlar para yerine kullanım limitinden düşer.
+Turu yürüten oturum da yaklaşık bir o kadar tutar: 47 ilanın puanlandığı, 4'ünün kontrol edildiği ve 2'sinin uyarlandığı bir tur, gözden geçirme adımı eklenmeden önce, toplam yaklaşık $3 tuttu. Claude aboneliğinde bunlar para yerine kullanım limitinden düşer.
 
 ### Ayarlar
 
@@ -280,11 +290,11 @@ Henüz dokunmadığın kayıtlı ilanlar bu kurallara takılınca silinir.
 - **PDF yok.** pandoc ile Chrome, Edge ya da Chromium kur. Ya da Markdown'ı Google Docs'a Markdown olarak yapıştırıp PDF olarak indir.
 - **"the CV runs to 3 pages".** `cv.md`'yi kısalt, sonra `node src/cli.ts pdf <id>`'yi yeniden çalıştır.
 - **"Left out, not in config.json contact".** Eksik bilgiyi `config.json` içindeki `contact`'a ekle (sende olmayan için boş metin) ve `pdf`'i yeniden çalıştır.
-- **LinkedIn neden yok?** LinkedIn'in robots.txt dosyası ve kullanıcı sözleşmesi tarayıcı botlara izin vermez, iş araması da otomatik isteklere bot kontrolüyle cevap verir; bu yüzden is-bul'da LinkedIn kaynağı yok.
+- **LinkedIn neden yok?** LinkedIn'in robots.txt dosyası ve kullanıcı sözleşmesi tarayıcı botlara izin vermez; iş araması da misafir iş ilanı API'si de tek bir düz isteğe HTTP 429 ile cevap verdi (Aralık 2026'da denendi). Bu yüzden is-bul'da LinkedIn kaynağı yok.
 
 ### Kaynaklar
 
-Greenhouse, Lever ve Ashby iş panoları (`config.json` izleme listendeki şirketler), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), Algolia üzerinden Hacker News "Who is hiring" başlığı ve [kariyer.net](https://www.kariyer.net).
+Greenhouse, Lever ve Ashby iş panoları (`config.json` izleme listendeki şirketler), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), Algolia üzerinden Hacker News "Who is hiring" başlığı ve [kariyer.net](https://www.kariyer.net). `/scan websearch` ile bir web araması, şirket kariyer sayfalarındaki ve başvuru sitelerindeki (Greenhouse, Lever, Ashby, Workable ve diğerleri) tekil ilanları da bulur; LinkedIn, Indeed ve Glassdoor sonuçları kaydedilmez.
 
 İlan verileri bu kaynaklara aittir. Her kaynağın `src/sources/index.ts` içinde en kısa çekme aralığı var; ona uy. Remotive, Remote OK ve Himalayas kaynak gösterilmesini ve geri link verilmesini ister; Himalayas ilanlarına kendi linkleri üzerinden başvurulmalıdır. kariyer.net yalnızca kişisel ve ticari olmayan kullanım için kopyalamaya izin verir ve bot kontrolü çalıştırır; adaptör robots.txt'nin izin verdiği yollarda kalır ve ilk hatada durur. Ayrıntılar `CLAUDE.md` içinde.
 
@@ -292,7 +302,7 @@ Bu araç kişisel, düşük hacimli kullanım içindir. Her kaynağın şartlar�
 
 ### Gizlilik
 
-CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca Claude Code aracılığıyla Claude'a gider. `config.json` içindeki iletişim bilgileri PDF'lere girer; Claude'a yalnızca `/fill` onayladığın bir forma yazarken gider, hiçbir alt agent'a gitmez.
+CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca Claude Code aracılığıyla Claude'a gider. `/inbox` ile, dar aramalarının döndürdüğü e-posta yazışmaları da Gmail bağlayıcısı üzerinden Claude'a gider; onayladığın olaylar dışında bunlardan hiçbir şey saklanmaz. `config.json` içindeki iletişim bilgileri PDF'lere ve hatırlatma taslaklarına girer; Claude'a yalnızca `/fill` onayladığın bir forma yazarken gider, hiçbir alt agent'a gitmez.
 
 ### Geliştirenler için
 

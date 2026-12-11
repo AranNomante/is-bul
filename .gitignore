@@ -9,3 +9,6 @@ node_modules/
 # Personal to-do list and backlog.
 /TODO.md
 /BACKLOG.md
+# Claude Code's local permissions and session worktrees.
+/.claude/settings.local.json
+/.claude/worktrees/
