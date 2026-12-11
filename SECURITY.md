@@ -30,5 +30,5 @@ Out of scope:
 
 - Bugs in Claude Code, Node.js, pandoc, the browser or the job sites themselves: report them there.
 - Attacks that need control of the user's computer or Claude account first.
-- Scanner findings without a working attack, such as CodeQL's `js/incomplete-multi-character-sanitization` on `htmlToText` in `src/text.ts`: its output is plain text and never goes into HTML.
+- Scanner findings without a working attack, such as CodeQL's `js/incomplete-multi-character-sanitization` on `htmlToText` in `src/text.ts` and on `mail-check`'s text conversion in `src/mail.ts`: their output is plain text and never goes into HTML.
 - Wrong scores or verdicts, and fake or misleading postings: open a normal issue. A company can go on the `blockedCompanies` starter list in `config.example.json`.

@@ -6,9 +6,10 @@ import { decodeEntities, norm } from './text.ts';
 
 /**
  * The check an employer's mail gets before `/reply` drafts an answer to it, or `/inbox` reads it in full: what the owner
- * cannot see but a model reads (hidden HTML, comments, a plain-text part that differs from the visible mail, invisible
- * characters), lines addressed to an AI, and links whose text shows another site than they open. Warnings for the owner,
- * never a verdict: a scam that asks for money in plain words is for the skill's checklist, not for this code.
+ * cannot see but a model reads (hidden HTML, comments, text in the markup itself, a plain-text part that differs from the
+ * visible mail, invisible characters), lines addressed to an AI, and links whose text shows another site than they open.
+ * Warnings for the owner, never a verdict: a scam that asks for money in plain words is for the skill's checklist, not for
+ * this code.
  */
 export interface MailCheck {
   /** What the owner should look at before anything is drafted; [] when nothing was found. */
@@ -28,13 +29,15 @@ export interface Hidden {
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 const COMMENT = /<!--([\s\S]*?)-->/g;
 const OPEN_TAG = /<([a-z][a-z0-9]*)\b([^>]*)>/gi;
+// Elements whose content is text no page shows. Text left loose in a head does show: browsers move it into the body.
+const RAW_TEXT = /<(script|style|title)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
 
 /** A mail's HTML as plain text. Unlike `htmlToText`, `&lt;name@host&gt;` stays text: mail is never entity-escaped HTML. */
 function mailText(html: string): string {
   return decodeEntities(
     html
       .replace(COMMENT, '')
-      .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, '')
+      .replace(RAW_TEXT, '')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<li\b[^>]*>/gi, '\n- ')
       .replace(/<(p|div|tr|h[1-6]|ol|ul|table|blockquote|hr)\b[^>]*>/gi, '\n')
@@ -132,6 +135,26 @@ export function visibleText(html: string): string {
     at = h.end;
   }
   return mailText(out + src.slice(at));
+}
+
+const ATTR_VALUE = /\s[\w:.-]+\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+// Declarations and processing instructions, which a page keeps out of sight like comments: <!DOCTYPE …>, <! …>, <?xml …>.
+const DECLARATION = /<!(?!--)([^>]*)>|<\?([^>]*)>/g;
+
+/**
+ * Text in a mail's markup that its reader never sees but a model reading the HTML does: the content of script, style and
+ * title elements, attribute values (alt, title, data-…), and `<!…>` and `<?…>` declarations. Comments are hidden parts of
+ * their own.
+ */
+function markupText(html: string): string {
+  const parts: string[] = [];
+  const src = blankComments(html).replace(RAW_TEXT, (_all: string, _name: string, text: string) => {
+    parts.push(text);
+    return ' ';
+  });
+  for (const m of src.matchAll(DECLARATION)) parts.push((m[1] ?? m[2]) as string);
+  for (const m of src.matchAll(OPEN_TAG)) for (const a of (m[2] as string).matchAll(ATTR_VALUE)) parts.push((a[1] ?? a[2]) as string);
+  return decodeEntities(parts.join('\n'));
 }
 
 /** Lowercase words only, space-padded, so one text can be looked for inside another word by word. */
@@ -240,6 +263,7 @@ export function checkMail({ html, plain }: { html?: string; plain?: string }): M
   }
   flags.push(...guardFlags(visible, ''));
   flags.push(...guardFlags(hidden.map((h) => h.text).join('\n'), ' (in hidden text)'));
+  if (html) flags.push(...guardFlags(markupText(html), ' (in markup the reader does not see)'));
   flags.push(...guardFlags(onlyPlain.join('\n'), ' (in the plain-text part only)'));
   if (onlyPlain.length) flags.push(`plain-only: the plain-text part says what the visible mail does not: ${listed(onlyPlain.map((s) => `"${cut(s)}"`))}`);
   flags.push(...(html ? linkMismatches(html) : []).map((m) => `link-mismatch: ${m}`));

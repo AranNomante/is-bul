@@ -55,8 +55,9 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts mail-check <file> [<file>]
       Checks one employer mail before /reply drafts an answer or /inbox reads it in full: text the reader does not see
       (hidden by style or attribute, in comments, or only in the plain-text part), invisible characters, lines addressed
-      to an AI, and links whose text shows another site; lists the domains it links to. A .html file is the HTML part,
-      any other the plain text. Only files in data/tmp, and they are deleted after reading: no mail text stays on disk.
+      to an AI (also in attributes, script, style and title), and links whose text shows another site; lists the
+      domains it links to. A .html file is the HTML part, any other the plain text. Only files in data/tmp, and they
+      are deleted after reading: no mail text stays on disk.
   node src/cli.ts alive <id|url>
       One request to the posting's source: prints open, closed or unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice) a posting not yet acted on becomes closed.
