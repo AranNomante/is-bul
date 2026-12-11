@@ -44,6 +44,7 @@ A local CLI plus Claude Code skills and subagents, built for the owner's own job
 
 - The owner's search preferences live in `tercihler.md` at the repository root (gitignored); the agents read it next to `profile/profile.md`. If it is missing, run `/profile`: it asks the owner and creates it, and fills in `config.json`.
 - Nothing about the owner goes into tracked files: no names, cities, skills, employers or preferences. Code reads them from `config.json`, so another user can run the tool with their own; prompts and docs refer to `profile/profile.md` and `tercihler.md`.
+- The repository is public, and commit messages and test data go public with it: no company the owner applied to or heard from, no id or title of a posting they acted on, nothing from their mail. Tests use made-up companies (Acme and the like); a commit message says "a real posting" or "a real employer mail". A slip in a commit that is not pushed yet is fixed inside that commit (`git commit --fixup=<commit>`, then `git rebase --autosquash main`), not by a commit on top, which would still publish the old one (decided 2026-12-11).
 
 ## Privacy
 
