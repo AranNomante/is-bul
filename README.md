@@ -61,6 +61,7 @@ In Claude Code:
 | `/fill <id>` | Fills a tailored posting's application form in the desktop app's built-in browser, after you approve the values. You check it, upload the PDFs and submit. |
 | `/outcome <id>` | Records news about an application: a reply, rejection, interview, offer or a follow-up you sent, with a date and a note. `/outcome silent` lists applications with no news 14 days after applying and writes a follow-up draft into each one's `out/` folder, for you to edit and send. |
 | `/inbox` | Searches your Gmail (through the Gmail connector) for employers' answers to the applications you sent, one narrow search per application, and suggests replies, rejections, interviews and offers to record; records only what you approve and never sends, labels or deletes mail. |
+| `/reply <id>` | Drafts your answer to an employer's mail about one application, into `out/<id>/reply.md`. It first checks the mail for text hidden from you, lines aimed at an AI, misleading links and scam signs (fees, ID or bank details, chat-only interviews, unpaid real work), and stops to show you any. Then it asks you for the facts only you know. You send the reply yourself. |
 | `/interview <id>` | Interview prep for a posting you applied to: what the company does (from its own site), likely questions with the real examples to answer them, honest answers for your gaps, questions to ask and what not to claim, in `out/<id>/interview.md`. Then, if you want, a mock interview in chat: one question at a time with short feedback. `/interview <id> mock` goes straight to the mock. |
 | `/upskill [min score]` | Ranks the requirements your saved evaluations mark as missing by how many good-fit postings ask for them, and suggests what to learn first. Writes nothing. |
 | `/profile [cv.pdf]` | First setup, or an update when your CV or preferences change. |
@@ -80,6 +81,7 @@ For each tailored posting, a folder `out/<id>/` (every `:` in the id becomes `_`
 | `email.txt` | For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first), to send from your own mail. Without an address you apply on kariyer.net. |
 | `interview.md` | Written by `/interview`, for you only: your prep pack for this posting's interview. |
 | `followup.md` | Written by `/outcome silent` when an application has had no news for 14 days: a follow-up email for you to edit and send. |
+| `reply.md` | Written by `/reply`: your draft answer to an employer's mail, then notes for you (what the mail check found, what to fill in, where each fact comes from). |
 
 Changed the Markdown? Run `node src/cli.ts pdf <id>` to rebuild the PDFs.
 
@@ -143,7 +145,7 @@ This tool is meant for personal, low-volume use. Do not republish fetched postin
 
 ### Privacy
 
-Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to Claude through Claude Code. With `/inbox`, the mail threads its narrow searches return go to Claude too, through the Gmail connector; nothing from them is kept except the events you approve. The contact details in `config.json` go into the PDFs and follow-up drafts, and to Claude only when `/fill` types them into a form you approved; never to a subagent.
+Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to Claude through Claude Code. With `/inbox` and `/reply`, the mail threads their narrow searches return go to Claude too, through the Gmail connector; nothing from them is kept except the events you approve and the reply drafts in `out/`. The contact details in `config.json` go into the PDFs and follow-up drafts, and to Claude only when `/fill` types them into a form you approved; never to a subagent.
 
 ### For developers
 
@@ -220,6 +222,7 @@ Claude Code içinde:
 | `/fill <id>` | Uyarlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur. Kontrol etmek, PDF'leri yüklemek ve göndermek sana kalır. |
 | `/outcome <id>` | Bir başvurudan gelen haberi tarih ve notla kaydeder: cevap, ret, mülakat, teklif ya da gönderdiğin bir hatırlatma. `/outcome silent`, başvurudan 14 gün sonra hâlâ haber gelmeyenleri listeler ve her birinin `out/` klasörüne, düzenleyip kendin göndermen için bir hatırlatma taslağı yazar. |
 | `/inbox` | Gönderdiğin başvurulara işverenlerden gelen cevapları Gmail'inde (Gmail bağlayıcısıyla) arar, her başvuru için tek bir dar aramayla; kaydedilecek cevap, ret, mülakat ve teklifleri önerir, yalnızca onayladıklarını kaydeder, hiçbir postayı göndermez, etiketlemez ya da silmez. |
+| `/reply <id>` | Bir başvuru hakkında işverenden gelen e-postaya cevabını `out/<id>/reply.md` dosyasına taslak olarak yazar. Önce e-postada senden gizlenmiş metin, bir yapay zekâya yönelik satırlar, yanıltıcı linkler ve dolandırıcılık işaretleri (ücret, kimlik ya da banka bilgisi, yalnızca sohbetle mülakat, ücretsiz gerçek iş) arar; bulursa durup sana gösterir. Sonra yalnızca senin bildiğin bilgileri sorar. Cevabı kendin gönderirsin. |
 | `/interview <id>` | Başvurduğun bir ilan için mülakat hazırlığı: şirketin ne yaptığı (kendi sitesinden), olası sorular ve onları cevaplayacağın gerçek örnekler, eksiklerin için dürüst cevaplar, soracağın sorular ve iddia etmemen gerekenler, `out/<id>/interview.md` içinde. İstersen ardından sohbette bir deneme mülakatı: her seferinde bir soru ve kısa geri bildirim. `/interview <id> mock` doğrudan denemeye geçer. |
 | `/upskill [en düşük puan]` | Kayıtlı değerlendirmelerin eksik dediği şartları, iyi eşleşen ilanlardan kaçının istediğine göre sıralar ve önce neyi öğrenmen gerektiğini önerir. Hiçbir şey yazmaz. |
 | `/profile [cv.pdf]` | İlk kurulum; CV'n ya da tercihlerin değişince güncelleme. |
@@ -239,6 +242,7 @@ Uyarlanan her ilan için bir `out/<id>/` klasörü (id'deki her `:` `_` olur):
 | `email.txt` | kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) kendi e-postandan göndereceğin bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
 | `interview.md` | `/interview` yazar, yalnızca senin için: bu ilanın mülakatı için hazırlık dosyan. |
 | `followup.md` | Bir başvurudan 14 gündür haber gelmediğinde `/outcome silent` yazar: düzenleyip kendin göndereceğin bir hatırlatma e-postası. |
+| `reply.md` | `/reply` yazar: işverenin e-postasına cevap taslağın, ardından sana notlar (e-posta kontrolünün bulduğu, doldurman gerekenler, her bilginin kaynağı). |
 
 Markdown'ı değiştirdin mi? PDF'leri yeniden üretmek için `node src/cli.ts pdf <id>` çalıştır.
 
@@ -302,7 +306,7 @@ Bu araç kişisel, düşük hacimli kullanım içindir. Her kaynağın şartlar�
 
 ### Gizlilik
 
-CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca Claude Code aracılığıyla Claude'a gider. `/inbox` ile, dar aramalarının döndürdüğü e-posta yazışmaları da Gmail bağlayıcısı üzerinden Claude'a gider; onayladığın olaylar dışında bunlardan hiçbir şey saklanmaz. `config.json` içindeki iletişim bilgileri PDF'lere ve hatırlatma taslaklarına girer; Claude'a yalnızca `/fill` onayladığın bir forma yazarken gider, hiçbir alt agent'a gitmez.
+CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca Claude Code aracılığıyla Claude'a gider. `/inbox` ve `/reply` ile, dar aramalarının döndürdüğü e-posta yazışmaları da Gmail bağlayıcısı üzerinden Claude'a gider; onayladığın olaylar ve `out/` içindeki cevap taslakları dışında bunlardan hiçbir şey saklanmaz. `config.json` içindeki iletişim bilgileri PDF'lere ve hatırlatma taslaklarına girer; Claude'a yalnızca `/fill` onayladığın bir forma yazarken gider, hiçbir alt agent'a gitmez.
 
 ### Geliştirenler için
 

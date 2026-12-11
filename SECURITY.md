@@ -17,6 +17,7 @@ is-bul runs on the user's own computer, inside Claude Code. Everything it reads 
 - It never sends an application, submits a form or uploads a file. The user does.
 - `/fill` types only values the user approved, and only into forms on the hosted pages of Greenhouse, Ashby, Lever and Recruitee.
 - `/inbox` only searches and reads mail, one narrow search per application: it never sends, replies, drafts, forwards, labels, trashes or deletes mail, and records only the events the user approved.
+- `/reply` only drafts: it writes the answer to `out/<job>/reply.md` for the user to send, never puts an ID or passport number, date of birth, bank or card details or a password into it, and checks the mail first (hidden text, lines addressed to an AI, misleading links), showing the user what it finds before drafting.
 - The CV, profile, preferences, contact details, database and generated files stay on the user's computer and out of git. Apart from forms filled with `/fill`, they go to no one but Claude, through Claude Code. Job sites see only the searches and company boards in `config.json`, plus one request for a posting already fetched from them when `alive` checks it is still open.
 
 Please report:

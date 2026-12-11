@@ -6,6 +6,7 @@ import { dropReason, prefilter } from './filter.ts';
 import { guard } from './guard.ts';
 import { getOnce } from './http.ts';
 import { appliedPostings } from './inbox.ts';
+import { checkMail, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, markdownToPdf, parseCheck, pdfPages } from './pdf.ts';
 import { renderDashboard, reportData, STATUSES } from './report.ts';
@@ -51,6 +52,11 @@ const USAGE = `is-bul (run from the repository root)
       Postings waiting for news (status applied or interview), read-only, for the inbox skill's mail search: applied date
       (~ when not recorded: the evaluation date), Gmail after: date, URL host and board token, the company's own domains,
       the To address of out/<id>/email.md, and the events already recorded.
+  node src/cli.ts mail-check <file> [<file>]
+      Checks one employer mail before /reply drafts an answer or /inbox reads it in full: text the reader does not see
+      (hidden by style or attribute, in comments, or only in the plain-text part), invisible characters, lines addressed
+      to an AI, and links whose text shows another site; lists the domains it links to. A .html file is the HTML part,
+      any other the plain text. Only files in data/tmp, and they are deleted after reading: no mail text stays on disk.
   node src/cli.ts alive <id|url>
       One request to the posting's source: prints open, closed or unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice) a posting not yet acted on becomes closed.
@@ -584,6 +590,30 @@ function applied(): void {
   }
 }
 
+/** `mail-check <file> [<file>]`: the files are read and deleted (src/mail.ts); the result is warnings only. */
+function mailCheck(files: string[]): void {
+  if (!files.length || files.length > 2) fail('Usage: node src/cli.ts mail-check <file> [<file>]');
+  let texts: string[];
+  try {
+    texts = readAndDelete(files, join(ROOT, 'data', 'tmp'));
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+  const parts: { html?: string; plain?: string } = {};
+  files.forEach((f, i) => {
+    if (/\.html?$/i.test(f)) parts.html = texts[i];
+    else parts.plain = texts[i];
+  });
+  const { flags, linkHosts } = checkMail(parts);
+  console.log(
+    flags.length
+      ? `mail-check: ${flags.length} flag${flags.length === 1 ? '' : 's'}\n${flags.map((f) => `  - ${f}`).join('\n')}`
+      : 'mail-check: nothing hidden, no invisible characters, no lines addressed to an AI, no misleading links.',
+  );
+  if (linkHosts.length) console.log(`Links go to: ${linkHosts.join(', ')}`);
+  console.log(`Deleted: ${files.join(', ')}`);
+}
+
 async function alive(ref: string): Promise<void> {
   const job = db.prepare('SELECT id, source, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
     | { id: string; source: string; url: string; status: string }
@@ -753,6 +783,9 @@ switch (command) {
     break;
   case 'applied':
     applied();
+    break;
+  case 'mail-check':
+    mailCheck(args);
     break;
   case 'alive':
     await alive(arg(0, 'alive <id|url>'));
