@@ -1,17 +1,15 @@
-const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+import { decodeEntities, stripHidden } from './html.ts';
 
-export function decodeEntities(s: string): string {
-  return s.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, e: string) => {
-    if (e[0] !== '#') return NAMED[e.toLowerCase()] ?? m;
-    const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
-  });
-}
+export { decodeEntities };
 
-/** Plain text from posting HTML, including Greenhouse's entity-escaped HTML. */
+/**
+ * Plain text from posting HTML, including Greenhouse's entity-escaped HTML. What a reader of the page does not see
+ * (comments, elements hidden by style or attribute, script, style and template content) is left out: it costs tokens and
+ * is where a line addressed to an AI would hide.
+ */
 export function htmlToText(html: string): string {
-  const s = (/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html)
-    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '')
+  const s = stripHidden(/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html)
+    .replace(/<(script|style|template)\b[\s\S]*?<\/\1>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<li\b[^>]*>/gi, '\n- ')
     .replace(/<p\b[^>]*>/gi, '\n\n')

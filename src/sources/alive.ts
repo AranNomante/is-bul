@@ -37,6 +37,9 @@ export function aliveRequest(job: StoredJob): { url: string; accept: string } | 
     // The detail page `fetch` reads; robots.txt allows /is-ilani.
     case 'kariyer':
       return { url: job.url, accept: 'text/html' };
+    // One job by its slug: still served once closed, with closed_at set; 404 once removed.
+    case 'freehire':
+      return { url: `https://freehire.me/api/v1/jobs/${a}`, accept: json };
     default:
       return null;
   }
@@ -47,7 +50,7 @@ const KARIYER_CLOSED = /yayından kaldırılmıştır/i;
 
 /** Reads the answer to `aliveRequest`: only a clear signal says closed, anything unexpected is unknown. */
 export function judgeAlive(job: StoredJob, status: number, body: string): Alive {
-  if (status === 403 || status === 429) return { state: 'unknown', reason: `HTTP ${status}: refused or rate-limited (a bot check?); wait, do not retry` };
+  if (status === 403 || status === 429) return { state: 'unknown', reason: `HTTP ${status}: refused, or still rate-limited after retries (a bot check?); wait` };
   if (status === 404 || status === 410) return { state: 'closed', reason: `HTTP ${status} from ${job.source}` };
   if (status !== 200) return { state: 'unknown', reason: `HTTP ${status} from ${job.source}` };
   if (job.source === 'kariyer') {
@@ -70,6 +73,10 @@ export function judgeAlive(job: StoredJob, status: number, body: string): Alive 
     return (jobs as { id?: string; isListed?: boolean }[]).some((j) => j.id === id && j.isListed !== false)
       ? { state: 'open', reason: 'on the Ashby board' }
       : { state: 'closed', reason: 'no longer on the Ashby board' };
+  }
+  if (job.source === 'freehire') {
+    const closed = (data as { data?: { closed_at?: string | null } }).data?.closed_at;
+    if (closed) return { state: 'closed', reason: `freehire marks it closed (${closed.slice(0, 10)})` };
   }
   return { state: 'open', reason: `${job.source} still lists it` };
 }

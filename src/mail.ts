@@ -2,7 +2,11 @@ import { readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { guard } from './guard.ts';
 import { baseDomain } from './inbox.ts';
-import { decodeEntities, norm } from './text.ts';
+import { blankComments, decodeEntities, hiddenParts, htmlText, OPEN_TAG, RAW_TEXT, stripHidden } from './html.ts';
+import { norm } from './text.ts';
+
+export type { Hidden } from './html.ts';
+export { hiddenParts };
 
 /**
  * The check an employer's mail gets before `/reply` drafts an answer to it, or `/inbox` reads it in full: what the owner
@@ -18,123 +22,12 @@ export interface MailCheck {
   linkHosts: string[];
 }
 
-/** A part of the HTML its reader does not see. */
-export interface Hidden {
-  start: number;
-  end: number;
-  text: string;
-  why: string;
-}
-
-const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-const COMMENT = /<!--([\s\S]*?)-->/g;
-const OPEN_TAG = /<([a-z][a-z0-9]*)\b([^>]*)>/gi;
-// Elements whose content is text no page shows. Text left loose in a head does show: browsers move it into the body.
-const RAW_TEXT = /<(script|style|title)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
-
 /** A mail's HTML as plain text. Unlike `htmlToText`, `&lt;name@host&gt;` stays text: mail is never entity-escaped HTML. */
-function mailText(html: string): string {
-  return decodeEntities(
-    html
-      .replace(COMMENT, '')
-      .replace(RAW_TEXT, '')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<li\b[^>]*>/gi, '\n- ')
-      .replace(/<(p|div|tr|h[1-6]|ol|ul|table|blockquote|hr)\b[^>]*>/gi, '\n')
-      .replace(/<\/(p|div|h[1-6]|ul|ol|li|tr|table|section|article|blockquote|pre)>/gi, '\n')
-      .replace(/<[^>]+>/g, ''),
-  )
-    .replace(/[ \t ]+/g, ' ')
-    .replace(/ ?\n ?/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/** Why an element's attributes hide it from the reader, or null. */
-function hidingReason(attrs: string): string | null {
-  if (/\shidden(?=[\s>=/]|$)/i.test(attrs)) return 'hidden attribute';
-  const m = attrs.match(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
-  const style = (m?.[1] ?? m?.[2] ?? '').toLowerCase();
-  if (/display\s*:\s*none/.test(style)) return 'display:none';
-  if (/visibility\s*:\s*hidden/.test(style)) return 'visibility:hidden';
-  if (/(?:^|[;\s])opacity\s*:\s*0*(?:\.0*)?\s*(?:[;!]|$)/.test(style)) return 'opacity 0';
-  if (/font-size\s*:\s*(?:0(?:\.\d+)?|1)(?:px|pt|em|rem|%)?\s*(?:[;!]|$)/.test(style)) return 'font size 0 or 1';
-  if (/mso-hide\s*:\s*all/.test(style)) return 'mso-hide';
-  if (/max-height\s*:\s*0(?:px)?\s*(?:[;!]|$)/.test(style)) return 'max-height 0';
-  if (/(?:left|top|text-indent)\s*:\s*-\d{3,}/.test(style)) return 'off screen';
-  const fontColor = attrs.match(/\scolor\s*=\s*["']?\s*(#?\w+)/i)?.[1]?.toLowerCase();
-  const white =
-    /(?:^|[;\s])color\s*:\s*(?:#fff(?:fff)?\b|white\b|rgba?\(\s*255\s*,\s*255\s*,\s*255)/.test(style) ||
-    fontColor === '#fff' ||
-    fontColor === '#ffffff' ||
-    fontColor === 'white';
-  // A button sets its own background; white text without one reads as hidden on the usual white mail.
-  if (white && !/background/.test(style)) return 'white text';
-  return null;
-}
-
-/** Where the element opened before `from` ends: after its matching closing tag, or at the end of the HTML. */
-function elementEnd(html: string, tag: string, from: number): number {
-  const re = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi');
-  re.lastIndex = from;
-  let depth = 1;
-  for (let m = re.exec(html); m; m = re.exec(html)) {
-    if (m[1]) {
-      depth--;
-      if (depth === 0) return m.index + m[0].length;
-    } else if (!m[0].endsWith('/>')) depth++;
-  }
-  return html.length;
-}
-
-/** The HTML with every comment blanked out, the length kept, so positions still match. */
-const blankComments = (html: string): string => html.replace(COMMENT, (c) => ' '.repeat(c.length));
-
-/** Elements hidden by style or attribute that hold text, outermost only. */
-function hiddenElements(html: string): Hidden[] {
-  const src = blankComments(html);
-  const found: Hidden[] = [];
-  const tags = new RegExp(OPEN_TAG.source, 'gi');
-  for (let m = tags.exec(src); m; m = tags.exec(src)) {
-    const name = (m[1] as string).toLowerCase();
-    if (VOID.has(name) || name === 'script' || name === 'style' || m[0].endsWith('/>')) continue;
-    const why = hidingReason(m[2] as string);
-    if (!why) continue;
-    const end = elementEnd(src, name, m.index + m[0].length);
-    const text = mailText(src.slice(m.index + m[0].length, end)).replace(/\s+/g, ' ').trim();
-    if (text) found.push({ start: m.index, end, text, why });
-    tags.lastIndex = end;
-  }
-  return found;
-}
-
-/** Comments with words in them; Outlook's conditional comments (`<!--[if mso]>`) are markup, not text. */
-function hiddenComments(html: string): Hidden[] {
-  const found: Hidden[] = [];
-  for (const m of html.matchAll(COMMENT)) {
-    const body = m[1] as string;
-    if (/^\s*\[(?:if|endif)\b/i.test(body) || /<!\[endif\]\s*$/i.test(body)) continue;
-    const text = body.replace(/\s+/g, ' ').trim();
-    if (text.split(' ').filter((w) => /\p{L}/u.test(w)).length >= 3) found.push({ start: m.index, end: m.index + m[0].length, text, why: 'comment' });
-  }
-  return found;
-}
-
-/** Text in an HTML mail that its reader does not see, in the order it appears. */
-export function hiddenParts(html: string): Hidden[] {
-  return [...hiddenElements(html), ...hiddenComments(html)].sort((a, b) => a.start - b.start);
-}
+const mailText = htmlText;
 
 /** The HTML as its reader sees it: hidden elements and comments taken out. */
 export function visibleText(html: string): string {
-  const src = blankComments(html);
-  let out = '';
-  let at = 0;
-  for (const h of hiddenElements(html)) {
-    out += src.slice(at, h.start);
-    at = h.end;
-  }
-  return mailText(out + src.slice(at));
+  return mailText(stripHidden(html));
 }
 
 const ATTR_VALUE = /\s[\w:.-]+\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
