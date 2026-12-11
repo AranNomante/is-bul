@@ -60,6 +60,7 @@ In Claude Code:
 | `/tailor <posting>` | CV, cover letter, notes and form answers for one posting. |
 | `/fill <id>` | Fills a tailored posting's application form in the desktop app's built-in browser, after you approve the values. You check it, upload the PDFs and submit. |
 | `/outcome <id>` | Records news about an application: a reply, rejection, interview, offer or a follow-up you sent, with a date and a note. `/outcome silent` lists applications with no news 14 days after applying and writes a follow-up draft into each one's `out/` folder, for you to edit and send. |
+| `/inbox` | Searches your Gmail (through the Gmail connector) for employers' answers to the applications you sent, one narrow search per application, and suggests replies, rejections, interviews and offers to record; records only what you approve and never sends, labels or deletes mail. |
 | `/interview <id>` | Interview prep for a posting you applied to: what the company does (from its own site), likely questions with the real examples to answer them, honest answers for your gaps, questions to ask and what not to claim, in `out/<id>/interview.md`. Then, if you want, a mock interview in chat: one question at a time with short feedback. `/interview <id> mock` goes straight to the mock. |
 | `/profile [cv.pdf]` | First setup, or an update when your CV or preferences change. |
 
@@ -213,6 +214,7 @@ Claude Code içinde:
 | `/tailor <ilan>` | Tek bir ilan için CV, ön yazı, notlar ve form cevapları. |
 | `/fill <id>` | Uyarlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur. Kontrol etmek, PDF'leri yüklemek ve göndermek sana kalır. |
 | `/outcome <id>` | Bir başvurudan gelen haberi tarih ve notla kaydeder: cevap, ret, mülakat, teklif ya da gönderdiğin bir hatırlatma. `/outcome silent`, başvurudan 14 gün sonra hâlâ haber gelmeyenleri listeler ve her birinin `out/` klasörüne, düzenleyip kendin göndermen için bir hatırlatma taslağı yazar. |
+| `/inbox` | Gönderdiğin başvurulara işverenlerden gelen cevapları Gmail'inde (Gmail bağlayıcısıyla) arar, her başvuru için tek bir dar aramayla; kaydedilecek cevap, ret, mülakat ve teklifleri önerir, yalnızca onayladıklarını kaydeder, hiçbir postayı göndermez, etiketlemez ya da silmez. |
 | `/interview <id>` | Başvurduğun bir ilan için mülakat hazırlığı: şirketin ne yaptığı (kendi sitesinden), olası sorular ve onları cevaplayacağın gerçek örnekler, eksiklerin için dürüst cevaplar, soracağın sorular ve iddia etmemen gerekenler, `out/<id>/interview.md` içinde. İstersen ardından sohbette bir deneme mülakatı: her seferinde bir soru ve kısa geri bildirim. `/interview <id> mock` doğrudan denemeye geçer. |
 | `/profile [cv.pdf]` | İlk kurulum; CV'n ya da tercihlerin değişince güncelleme. |
 

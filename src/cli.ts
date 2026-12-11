@@ -5,6 +5,7 @@ import { openDb, ROOT } from './db.ts';
 import { dropReason, prefilter } from './filter.ts';
 import { guard } from './guard.ts';
 import { getOnce } from './http.ts';
+import { appliedPostings } from './inbox.ts';
 import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, markdownToPdf, parseCheck, pdfPages } from './pdf.ts';
 import { renderDashboard, reportData, STATUSES } from './report.ts';
@@ -46,6 +47,10 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts outcome --silent [days]
       Applied postings with no event recorded <days> or more days after applying (default 14), with a follow-up draft
       written to out/<id>/followup.md where that folder exists and holds none. Nothing is ever sent.
+  node src/cli.ts applied [--json]
+      Postings waiting for news (status applied or interview), read-only, for the inbox skill's mail search: applied date
+      (~ when not recorded: the evaluation date), Gmail after: date, URL host and board token, the company's own domains,
+      the To address of out/<id>/email.md, and the events already recorded.
   node src/cli.ts alive <id|url>
       One request to the posting's source: prints open, closed or unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice) a posting not yet acted on becomes closed.
@@ -560,6 +565,25 @@ function silent(daysArg: string | undefined): void {
   console.log('After sending one: node src/cli.ts outcome <id> followup_sent');
 }
 
+function applied(): void {
+  const rows = appliedPostings(db, outFolder);
+  if (opts.json) {
+    console.log(JSON.stringify(rows, null, 2));
+    return;
+  }
+  if (!rows.length) {
+    console.log('No posting with status applied or interview.');
+    return;
+  }
+  console.log(`Waiting for news (applied or interview): ${rows.length}`);
+  for (const r of rows) {
+    console.log(`  ${r.id} ${r.status} ${r.estimated ? '~' : ''}${r.applied} ${r.company} - ${r.title}`);
+    const hints = [`after:${r.after}`, `host ${r.host || '-'}`, r.token && `token ${r.token}`, r.domains.length && `domains ${r.domains.join(' ')}`, r.emailTo.length && `to ${r.emailTo.join(' ')}`];
+    const events = r.events.map((e) => `${e.date} ${e.kind}`).join(', ');
+    console.log(`    ${hints.filter(Boolean).join(', ')}${events ? `; events: ${events}` : ''}`);
+  }
+}
+
 async function alive(ref: string): Promise<void> {
   const job = db.prepare('SELECT id, source, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
     | { id: string; source: string; url: string; status: string }
@@ -726,6 +750,9 @@ switch (command) {
     break;
   case 'outcome':
     outcome();
+    break;
+  case 'applied':
+    applied();
     break;
   case 'alive':
     await alive(arg(0, 'alive <id|url>'));
