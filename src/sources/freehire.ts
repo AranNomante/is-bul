@@ -31,13 +31,17 @@ function salary(e: FreehireJob['enrichment']): string | null {
   return e.salary_currency ? `${range} ${e.salary_currency}` : range;
 }
 
-/** A posting open to many countries lists them all; the location names Turkey instead, so triage reads no list. */
+/**
+ * A posting open to many countries lists them all; the location names Turkey instead, so triage reads no list. The list is
+ * freehire's own reading of the posting, not the employer's word, and the location says so: worded as a plain fact, a check
+ * once took it for the employer's word.
+ */
 function location(j: FreehireJob): string {
   const countries = j.countries ?? [];
   const loc = (j.location ?? '').trim();
   if (countries.length <= 1 || !countries.includes('tr')) return loc;
   const short = loc.length > 80 ? `${loc.slice(0, 77)}…` : loc;
-  return `${short || 'Remote'}; open to Turkey and ${countries.length - 1} other countries`;
+  return `${short || 'Remote'}; freehire's guess: Turkey and ${countries.length - 1} other countries`;
 }
 
 export function toRawJob(j: FreehireJob): RawJob {

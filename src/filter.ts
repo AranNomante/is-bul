@@ -81,8 +81,8 @@ export function keepLocation(location: string, remote: boolean | null): boolean 
 // A work model named in the location, for sources without a remote flag ("Istanbul (Hybrid)"; kariyer.net adds "İş Yerinde").
 const LOC_ONSITE = words(String.raw`on-?site|in[- ]office|office[- ]based|hybrid|hibrit|iş yerinde`);
 const TR_CITY = words(TR_CITIES);
-// What freehire adds to a posting open to many countries (src/sources/freehire.ts): no place of work.
-const OPEN_TO_MANY = /;\s*open to turkey and \d+ other countries$/;
+// What freehire adds to a posting open to many countries (src/sources/freehire.ts), in rows stored before 0.6.1 too: no place of work.
+const OPEN_TO_MANY = /;\s*(?:open to turkey|freehire's guess: turkey) and \d+ other countries$/;
 
 /**
  * An on-site or hybrid posting in a Turkish city that is not on `onsiteCities` (config.json): the source's remote flag says

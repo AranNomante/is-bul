@@ -34,7 +34,7 @@ test('a freehire posting open to many countries names Turkey instead of the list
     work_mode: 'remote',
     countries: ['al', 'dz', 'ao', 'tr'],
   });
-  assert.equal(job.location, 'Albania, Algeria, Angola; open to Turkey and 3 other countries');
+  assert.equal(job.location, "Albania, Algeria, Angola; freehire's guess: Turkey and 3 other countries");
   assert.equal(job.remote, true);
   assert.equal(job.url, 'https://job-boards.greenhouse.io/acme/jobs/1');
 });

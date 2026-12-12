@@ -116,6 +116,8 @@ test('onsiteElsewhere reads the work model from the location without a flag, and
   assert.equal(onsiteElsewhere(job('Türkiye', false), ['izmir']), false);
   const freehire = (location: string) => ({ source: 'freehire' as const, location, remote: false });
   assert.equal(onsiteElsewhere(freehire('Istanbul, TR'), ['izmir']), true);
+  assert.equal(onsiteElsewhere(freehire("Lisbon; freehire's guess: Turkey and 82 other countries"), ['izmir']), false);
+  // Rows stored before 0.6.1 say it the old way.
   assert.equal(onsiteElsewhere(freehire('Lisbon; open to Turkey and 82 other countries'), ['izmir']), false);
 });
 
