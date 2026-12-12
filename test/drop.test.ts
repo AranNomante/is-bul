@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropReason, hasAiInterview, inBlockedCountry, isBlocked, isStale, MAX_AGE_DAYS } from '../src/filter.ts';
+import { dropReason, hasAiInterview, inBlockedCountry, isBlocked, isStale, MAX_AGE_DAYS, onsiteElsewhere } from '../src/filter.ts';
 
 const NOW = Date.parse('2026-12-07T00:00:00Z');
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
@@ -93,4 +93,35 @@ test('dropReason names the first reason a posting is left out, or null', () => {
   assert.equal(dropReason({ ...job, description: 'Start with an AI interview.' }, {}, NOW), 'ai-interview');
   assert.equal(dropReason({ ...job, location: 'Karachi or remote' }, lists, NOW), 'blocked-country');
   assert.equal(dropReason({ ...job, location: 'Karachi or remote' }, {}, NOW), null);
+});
+
+test('onsiteElsewhere drops on-site or hybrid work in a Turkish city outside onsiteCities, and only when it is set', () => {
+  const kariyer = (location: string, remote: boolean | null) => ({ source: 'kariyer' as const, location, remote });
+  assert.equal(onsiteElsewhere(kariyer('İstanbul(Avr.), İş Yerinde', false), undefined), false);
+  assert.equal(onsiteElsewhere(kariyer('İstanbul(Avr.), İş Yerinde', false), ['izmir']), true);
+  assert.equal(onsiteElsewhere(kariyer('Kocaeli, Hibrit', false), ['izmir']), true);
+  assert.equal(onsiteElsewhere(kariyer('İzmir, İş Yerinde', false), ['izmir']), false);
+  assert.equal(onsiteElsewhere(kariyer('İstanbul(Avr.), İş Yerinde; İzmir, İş Yerinde', false), ['izmir']), false);
+  assert.equal(onsiteElsewhere(kariyer('Uzaktan / Remote', true), ['izmir']), false);
+  // An empty list: no on-site or hybrid work in any Turkish city.
+  assert.equal(onsiteElsewhere(kariyer('İzmir, İş Yerinde', false), []), true);
+});
+
+test('onsiteElsewhere reads the work model from the location without a flag, and leaves work abroad to the evaluation', () => {
+  const job = (location: string, remote: boolean | null = null) => ({ source: 'greenhouse' as const, location, remote });
+  assert.equal(onsiteElsewhere(job('Istanbul, Turkey (Hybrid)'), ['izmir']), true);
+  assert.equal(onsiteElsewhere(job('Istanbul, Turkey'), ['izmir']), false);
+  assert.equal(onsiteElsewhere(job('Remote or hybrid, Istanbul'), ['izmir']), false);
+  assert.equal(onsiteElsewhere(job('Berlin, Germany', false), ['izmir']), false);
+  assert.equal(onsiteElsewhere(job('Türkiye', false), ['izmir']), false);
+  const freehire = (location: string) => ({ source: 'freehire' as const, location, remote: false });
+  assert.equal(onsiteElsewhere(freehire('Istanbul, TR'), ['izmir']), true);
+  assert.equal(onsiteElsewhere(freehire('Lisbon; open to Turkey and 82 other countries'), ['izmir']), false);
+});
+
+test('dropReason gives onsite only when the config has onsiteCities', () => {
+  const job = { company: 'Acme', url: 'https://acme.example/jobs/1', description: 'Build APIs.', postedAt: daysAgo(3), location: 'Ankara, İş Yerinde', source: 'kariyer' as const, remote: false };
+  assert.equal(dropReason(job, {}, NOW), null);
+  assert.equal(dropReason(job, { onsiteCities: ['izmir'] }, NOW), 'onsite');
+  assert.equal(dropReason({ ...job, location: 'İzmir, İş Yerinde' }, { onsiteCities: ['izmir'] }, NOW), null);
 });

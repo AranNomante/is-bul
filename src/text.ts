@@ -45,6 +45,49 @@ export const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, 
 export const words = (alternatives: string): RegExp =>
   new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})(?![\\p{L}\\p{N}])`, 'u');
 
+// Lines that never decide a score: equal-opportunity, privacy and accommodation notices, ATS tracking tags.
+const BOILERPLATE =
+  /equal (?:employment )?opportunit|without regard to|reasonable accommodation|e-verify|privacy (?:notice|policy|statement)|kvkk|kişisel verilerin korunması|aydınlatma metni|fırsat eşitliği|#li-[a-z0-9]+/i;
+// Lines that usually hold what triage scores: requirements, seniority, location and work model, contract and pay.
+const KEY_LINE = words(
+  String.raw`requirements?|qualifications?|must|required|experience|years?|skills?|proficien\w*|degree|nice to have|bonus|location|remote|hybrid|on-?site|office|time ?zones?|visa|sponsor\w*|work (?:permit|authori[sz]ation)|relocat\w*|contract\w*|full[- ]time|part[- ]time|salary|compensation|nitelik\w*|aranan|deneyim\w*|tecrübe\w*|yıl|lokasyon|konum|uzaktan|hibrit|ofis\w*|maaş`,
+);
+
+/**
+ * A posting's text for triage, at most about `chars` long. Boilerplate lines (equal opportunity, privacy, accommodation,
+ * tracking tags) go first; if it is still too long, it keeps the opening two thirds of the room, then the later lines that
+ * name requirements, location, work model or pay, in their order. "[...]" marks each gap.
+ */
+export function excerpt(text: string, chars: number): string {
+  const lines = text.split('\n').filter((l) => !BOILERPLATE.test(l));
+  const whole = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (whole.length <= chars) return whole;
+  const out: string[] = [];
+  let used = 0;
+  let i = 0;
+  for (; i < lines.length && used + (lines[i] as string).length + 1 <= (chars * 2) / 3; i++) {
+    out.push(lines[i] as string);
+    used += (lines[i] as string).length + 1;
+  }
+  // An opening line longer than the room for the opening: cut it, as a plain cut would.
+  if (!out.some((l) => l.trim())) return `${whole.slice(0, chars)} [...]`;
+  let gap = false;
+  for (; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (!line.trim()) continue;
+    if (KEY_LINE.test(norm(line)) && used + line.length + 7 <= chars) {
+      if (gap) out.push('[...]');
+      out.push(line);
+      used += line.length + 7;
+      gap = false;
+    } else {
+      gap = true;
+    }
+  }
+  if (gap) out.push('[...]');
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /** Keyword hits: 3 per keyword in the title, 1 per keyword found only in the description. */
 export function relevance(title: string, description: string, keywords: string[]): number {
   const t = norm(title);

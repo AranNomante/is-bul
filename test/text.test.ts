@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dedupeKey, fixMojibake, htmlToText, mergeLocations, toIso } from '../src/text.ts';
+import { dedupeKey, excerpt, fixMojibake, htmlToText, mergeLocations, toIso } from '../src/text.ts';
 
 test('htmlToText unescapes Greenhouse content and keeps list items', () => {
   const html = '&lt;p&gt;Tom &amp;amp; Jerry&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Node.js&lt;/li&gt;&lt;li&gt;PostgreSQL&lt;/li&gt;&lt;/ul&gt;';
@@ -63,4 +63,22 @@ test('htmlToText keeps text in ordinary font sizes and classes', () => {
     '<p style="font-size: 1em;">One em.</p><p style="font-size:0.8em">Small print.</p><p style="font-size:1rem">One rem.</p>' +
     '<div class="a hidden b">Class word.</div><p style="font-size:1px">tiny</p>';
   assert.equal(htmlToText(html), 'One em.\n\nSmall print.\n\nOne rem.\nClass word.');
+});
+
+test('excerpt keeps a text that fits whole, without its boilerplate lines', () => {
+  const text = 'Backend Engineer\nWe build payment APIs in Go.\nAcme is an equal opportunity employer.\n#LI-Remote';
+  assert.equal(excerpt(text, 3500), 'Backend Engineer\nWe build payment APIs in Go.');
+});
+
+test('excerpt keeps the opening, then later lines on requirements and location, and marks each gap', () => {
+  const story = (n: number) => Array.from({ length: n }, (_, i) => `Our story, part ${i}: we grew a lot.`).join('\n');
+  const text = `About Acme\n${story(40)}\nRequirements\n- 5+ years of Go\n${story(20)}\nLocation: remote within EMEA\n${story(10)}`;
+  const e = excerpt(text, 600);
+  assert.ok(e.length <= 600);
+  assert.ok(e.startsWith('About Acme\nOur story, part 0'));
+  assert.match(e, /\n\[\.\.\.\]\nRequirements\n- 5\+ years of Go\n\[\.\.\.\]\nLocation: remote within EMEA\n\[\.\.\.\]$/);
+});
+
+test('excerpt cuts an opening line longer than its room like a plain cut', () => {
+  assert.equal(excerpt('x'.repeat(1000), 300), `${'x'.repeat(300)} [...]`);
 });

@@ -111,7 +111,7 @@ The session that runs the round costs about as much again: a round that scored 4
 
 - `tercihler.md` (Turkish for "preferences"): what you want, in plain words. The agents read it. Edit it, or run `/profile` again.
 - `profile/profile.md`: the facts every check and CV relies on. Run `/profile new-cv.pdf` when your CV changes.
-- `config.json`: what the code reads: your contact details for the PDFs, the lane words, search keywords, the searches to run on kariyer.net, freehire and LinkedIn (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; leave the last empty to skip LinkedIn), the companies to watch on Greenhouse, Lever and Ashby, the companies and countries to block, and `application.skipVideoForms` (skip postings that ask for a video answer). `config.example.json` shows its shape.
+- `config.json`: what the code reads: your contact details for the PDFs, the lane words, search keywords, the searches to run on kariyer.net, freehire and LinkedIn (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; leave the last empty to skip LinkedIn), the companies to watch on Greenhouse, Lever and Ashby, the companies and countries to block, `onsiteCities` (the Turkish cities where you take on-site or hybrid work, such as `["izmir"]`; `[]` for remote only; leave it out to keep on-site postings in every city), and `application.skipVideoForms` (skip postings that ask for a video answer). `config.example.json` shows its shape.
 
 ### What is filtered out first
 
@@ -122,6 +122,7 @@ Before any model sees a posting, is-bul drops:
 - places on `blockedCountries`, which `/profile` proposes from the regions whose pay sits well below your level;
 - postings that screen applicants with an AI interview;
 - postings whose location rules out working from Turkey;
+- with `onsiteCities` set, on-site or hybrid postings in another Turkish city (on-site work abroad is left to the scoring, since it depends on visa terms);
 - titles outside your lanes, and easy-lane jobs for a language you do not speak.
 
 Text a reader of the page does not see (HTML comments, hidden elements, scripts and styles) is left out of every posting before it is stored: it costs tokens and is where a line aimed at an AI would hide.
@@ -142,7 +143,7 @@ Stored postings you have not acted on are deleted when they start to match these
 
 Greenhouse, Lever and Ashby job boards (the companies in your `config.json` watchlist), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), the Hacker News "Who is hiring" thread through Algolia, [freehire](https://freehire.me) (an open-source aggregator of many job-application sites; postings open to Turkey), [kariyer.net](https://www.kariyer.net), and LinkedIn's public job search (no login). With `/scan websearch`, a web search also finds single postings on company career pages and job-application sites (Greenhouse, Lever, Ashby, Workable and others); web search results on LinkedIn, Indeed and Glassdoor are not stored.
 
-Job data belongs to these sources. Each source has a minimum fetch interval in `src/sources/index.ts`; keep it. Remotive, Remote OK and Himalayas ask for credit and a link back, and Himalayas jobs must be applied to through their own link. kariyer.net allows copying for personal, non-commercial use only and runs a bot check; the adapter stays on paths its robots.txt allows and stops at the first error. freehire's free API is for personal, non-commercial use. LinkedIn's terms ban automated access; is-bul reads a few pages a run, for your own search only. A rate-limit answer (HTTP 429) or a server error is retried up to 4 times with growing waits; a refusal (403) never is, and is-bul never gets around a bot check. `CLAUDE.md` has the details.
+Job data belongs to these sources. Each source has a minimum fetch interval in `src/sources/index.ts`; keep it. Remotive, Remote OK and Himalayas ask for credit and a link back, and Himalayas jobs must be applied to through their own link. kariyer.net allows copying for personal, non-commercial use only and runs a bot check; the adapter stays on paths its robots.txt allows and stops at the first error. freehire's free API is for personal, non-commercial use. LinkedIn's terms ban automated access; is-bul reads a few pages a run, for your own search only. A rate-limit answer (HTTP 429) or a server error is retried up to 4 times with growing waits; a refusal (403) never is, and is-bul never gets around a bot check. `docs/sources.md` has the details.
 
 This tool is meant for personal, low-volume use. Do not republish fetched postings or run it as a service without checking each source's terms yourself.
 
@@ -158,7 +159,7 @@ npm test
 npm run typecheck
 ```
 
-Node runs the TypeScript directly; there is no build step. `node src/cli.ts` with no arguments lists the CLI commands. `CLAUDE.md` covers the layout, rules and model choices, and `docs/evaluation.md` the scoring rubric.
+Node runs the TypeScript directly; there is no build step. `node src/cli.ts` with no arguments lists the CLI commands. `CLAUDE.md` holds the rules Claude works by; `docs/architecture.md` covers the commands and layout, `docs/sources.md` each source's rules, `docs/models.md` the model choices, and `docs/evaluation.md` the scoring rubric.
 
 ### License
 
@@ -275,7 +276,7 @@ Turu yürüten oturum da yaklaşık bir o kadar tutar: 47 ilanın puanlandığı
 
 - `tercihler.md`: ne istediğin, düz cümlelerle. Agent'lar okur. Düzenle ya da `/profile`'ı yeniden çalıştır.
 - `profile/profile.md`: her kontrolün ve CV'nin dayandığı bilgiler. CV'n değişince `/profile yeni-cv.pdf` çalıştır.
-- `config.json`: kodun okuduğu ayarlar: PDF'ler için iletişim bilgilerin, hat kelimeleri, arama kelimeleri, kariyer.net, freehire ve LinkedIn'de yapılacak aramalar (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; LinkedIn istemiyorsan sonuncuyu boş bırak), Greenhouse, Lever ve Ashby'de izlenen şirketler, engellenen şirketler ve ülkeler, video cevap isteyen ilanları atlamak için `application.skipVideoForms`. Şekli `config.example.json` içinde.
+- `config.json`: kodun okuduğu ayarlar: PDF'ler için iletişim bilgilerin, hat kelimeleri, arama kelimeleri, kariyer.net, freehire ve LinkedIn'de yapılacak aramalar (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; LinkedIn istemiyorsan sonuncuyu boş bırak), Greenhouse, Lever ve Ashby'de izlenen şirketler, engellenen şirketler ve ülkeler, `onsiteCities` (yerinde ya da hibrit çalışmayı kabul ettiğin Türkiye şehirleri, örneğin `["izmir"]`; yalnızca uzaktan için `[]`; her şehirdeki yerinde ilanları tutmak için hiç yazma), video cevap isteyen ilanları atlamak için `application.skipVideoForms`. Şekli `config.example.json` içinde.
 
 ### Önce neler elenir
 
@@ -286,6 +287,7 @@ Hiçbir model ilanı görmeden önce is-bul şunları düşürür:
 - `blockedCountries` listesindeki yerler: `/profile`, maaşları senin seviyenin belirgin altında kalan bölgeleri önerir;
 - adayı AI mülakatıyla eleyen ilanlar;
 - konumu Türkiye'den çalışmaya izin vermeyen ilanlar;
+- `onsiteCities` ayarlıysa, başka bir Türkiye şehrindeki yerinde ya da hibrit ilanlar (yurt dışında yerinde iş vize şartlarına bağlı olduğu için puanlamaya kalır);
 - hatlarının dışındaki unvanlar ve bilmediğin bir dil için açılmış easy hattı işleri.
 
 Sayfayı okuyanın görmediği metin (HTML yorumları, gizli öğeler, script ve style) her ilandan kaydedilmeden önce çıkarılır: token harcatır ve bir AI'a yönelik satırın saklanacağı yer orasıdır.
@@ -306,7 +308,7 @@ Henüz dokunmadığın kayıtlı ilanlar bu kurallara takılınca silinir.
 
 Greenhouse, Lever ve Ashby iş panoları (`config.json` izleme listendeki şirketler), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), Algolia üzerinden Hacker News "Who is hiring" başlığı, [freehire](https://freehire.me) (birçok başvuru sitesini toplayan açık kaynaklı bir site; Türkiye'ye açık ilanlar), [kariyer.net](https://www.kariyer.net) ve LinkedIn'in herkese açık iş araması (girişsiz). `/scan websearch` ile bir web araması, şirket kariyer sayfalarındaki ve başvuru sitelerindeki (Greenhouse, Lever, Ashby, Workable ve diğerleri) tekil ilanları da bulur; LinkedIn, Indeed ve Glassdoor'daki web araması sonuçları kaydedilmez.
 
-İlan verileri bu kaynaklara aittir. Her kaynağın `src/sources/index.ts` içinde en kısa çekme aralığı var; ona uy. Remotive, Remote OK ve Himalayas kaynak gösterilmesini ve geri link verilmesini ister; Himalayas ilanlarına kendi linkleri üzerinden başvurulmalıdır. kariyer.net yalnızca kişisel ve ticari olmayan kullanım için kopyalamaya izin verir ve bot kontrolü çalıştırır; adaptör robots.txt'nin izin verdiği yollarda kalır ve ilk hatada durur. freehire'ın ücretsiz API'si kişisel ve ticari olmayan kullanım içindir. LinkedIn'in şartları otomatik erişimi yasaklar; is-bul her çalıştırmada birkaç sayfa okur, yalnızca senin kendi araman için. Hız sınırı cevabı (HTTP 429) ya da sunucu hatası giderek uzayan aralarla en çok 4 kez yeniden denenir; ret (403) asla denenmez ve is-bul hiçbir bot kontrolünü atlatmaz. Ayrıntılar `CLAUDE.md` içinde.
+İlan verileri bu kaynaklara aittir. Her kaynağın `src/sources/index.ts` içinde en kısa çekme aralığı var; ona uy. Remotive, Remote OK ve Himalayas kaynak gösterilmesini ve geri link verilmesini ister; Himalayas ilanlarına kendi linkleri üzerinden başvurulmalıdır. kariyer.net yalnızca kişisel ve ticari olmayan kullanım için kopyalamaya izin verir ve bot kontrolü çalıştırır; adaptör robots.txt'nin izin verdiği yollarda kalır ve ilk hatada durur. freehire'ın ücretsiz API'si kişisel ve ticari olmayan kullanım içindir. LinkedIn'in şartları otomatik erişimi yasaklar; is-bul her çalıştırmada birkaç sayfa okur, yalnızca senin kendi araman için. Hız sınırı cevabı (HTTP 429) ya da sunucu hatası giderek uzayan aralarla en çok 4 kez yeniden denenir; ret (403) asla denenmez ve is-bul hiçbir bot kontrolünü atlatmaz. Ayrıntılar `docs/sources.md` içinde.
 
 Bu araç kişisel, düşük hacimli kullanım içindir. Her kaynağın şartlarını kendin kontrol etmeden çekilen ilanları yeniden yayımlama ya da aracı bir hizmet olarak çalıştırma.
 
@@ -322,7 +324,7 @@ npm test
 npm run typecheck
 ```
 
-Node, TypeScript'i doğrudan çalıştırır; derleme adımı yok. `node src/cli.ts` argümansız çalışınca CLI komutlarını listeler. Yapı, kurallar ve model seçimleri `CLAUDE.md`'de, puanlama ölçütleri `docs/evaluation.md`'de.
+Node, TypeScript'i doğrudan çalıştırır; derleme adımı yok. `node src/cli.ts` argümansız çalışınca CLI komutlarını listeler. Claude'un uyduğu kurallar `CLAUDE.md`'de; komutlar ve yapı `docs/architecture.md`'de, her kaynağın kuralları `docs/sources.md`'de, model seçimleri `docs/models.md`'de, puanlama ölçütleri `docs/evaluation.md`'de.
 
 ### Lisans
 

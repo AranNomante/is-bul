@@ -14,5 +14,5 @@ Run every command from the repository root.
    - A URL that `show` does not know: fetch the page text with WebFetch and write it to `data/tmp/check.txt`. If the page needs a login (LinkedIn usually does), ask the user to paste the posting text instead.
    - Pasted text: write it to `data/tmp/check.txt`.
 2. Start one `job-checker` agent. For a stored posting the prompt is `Posting: data/tmp/check.json. Output: data/tmp/check-eval.json.`; otherwise `Posting: data/tmp/check.txt. No output file.`
-3. For a stored posting, run `node src/cli.ts save-evals data/tmp/check-eval.json`. If it is rejected, start the agent once more with the error lines added to the prompt.
+3. For a stored posting, run `node src/cli.ts save-evals --check data/tmp/check-eval.json` (`--check` keeps the triage's score beside the check's). If it is rejected, start the agent once more with the error lines added to the prompt.
 4. Show the agent's report to the user as it is. For a posting that is not stored, say that its result was not saved.

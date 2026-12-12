@@ -1,0 +1,44 @@
+# Model and effort allocation
+
+Importance decides the model: work that every later step trusts gets the strongest model, and high-volume work whose mistakes are caught later gets the cheapest. Claude API prices per million input/output tokens (Dec 2026): Fable 5.2 $8/$40, Opus 5.5 $4/$20, Sonnet 5.5 $2/$10, Haiku 5.5 $0.10/$0.50. On a Claude subscription the stronger models use up the usage limits faster.
+
+The tool's own work. Agent and skill frontmatter sets these, so they apply automatically:
+
+| Work | Where | Model | Effort | Why |
+|---|---|---|---|---|
+| Fetch, filter, dedupe, store, track | CLI | none | none | Deterministic; no tokens. |
+| Triage every new posting | `job-triage` agent | Haiku 5.5 | medium | Hundreds a week, structured output, and `/check` catches a wrong score. Measured 2026-12-07: a batch of 10 took ~2 minutes and ~106k tokens, about $0.01 at API prices. |
+| Run `/scan` (fetch, batches, saving) | `scan` skill | Sonnet 5.5 | medium | A procedure; it never reads the postings. |
+| Run `/apply` (scan, check, tailor, with stops) | `apply` skill | Sonnet 5.5 | medium | A procedure; the triage, check and tailor agents keep their own models. |
+| Detailed requirement check | `job-checker` agent | Sonnet 5.5 | high | Few postings; the judgment decides applications. |
+| Run `/check` | `check` skill | Sonnet 5.5 | low | One command, one agent, relay the report. |
+| Build or update the profile | `profile` skill | Opus 5.5 | high | Rare, and every evaluation trusts it. |
+| Find a kariyer.net company's site and application email | `company-contact` agent | Haiku 5.5 | medium | A lookup with strict rules; the owner sees the address and its source before sending. |
+| Web search for postings on boards without an adapter | `web-posting-search` agent | Haiku 5.5 | medium | A lookup with strict rules; `websearch-save` checks every URL in code, and triage and `/check` follow. |
+| Tailored CV and cover letter | `cv-tailor` agent | Opus 5.5 | medium | Employers read it; one per application. Measured 2026-12-09 on one Turkish email and one English form posting: medium kept every rule at ~112 s and ~$0.47 a run, against ~171 s and ~$0.64 at high; Sonnet 5.5 cost about half but wrote letters and emails under the length limits and cover letters no form asked for. |
+| Review the tailored CV and cover letter once, as a hiring manager; `cv-tailor` applies the edits once | `application-reviewer` agent | Sonnet 5.5 | high | One per application; it only suggests edits traceable to the profile, and the drafter keeps the rules. Not yet measured against rounds without review. |
+| Apply the reviewer's edits (the review round) | `cv-tailor` agent, started with `model: sonnet` | Sonnet 5.5 | medium | It applies at most 10 exact edits and checks each one's source in the profile; drafting stays on Opus. Decided 2026-12-12: the round had been a second Opus run per application (~$0.39 a cv-tailor run in the 2026-12-11 rounds). Not yet measured. |
+| Run `/tailor` | `tailor` skill | Sonnet 5.5 | low | One command, one agent, relay the report. |
+| Run `/cv` (a general CV, `cv-tailor` and `application-reviewer` in general mode) | `cv` skill | Sonnet 5.5 | low | One command, its agents, relay the reports; the agents keep their own models. |
+| Fill an application form | `fill` skill | Sonnet 5.5 | medium | Browser work on one form; the owner approves the values first and reviews every field before submitting. |
+| Record outcomes, list silent applications | `outcome` skill | Sonnet 5.5 | low | Runs one CLI command at a time and asks before a status change; the code records events and writes the drafts. |
+| Interview prep pack | `interview-prep` agent | Opus 5.5 | high | Rare, and it matters: the owner relies on it in front of an interviewer, so every example must trace to the profile or the sent CV. Not yet measured. |
+| Run `/interview` and the mock interview | `interview` skill | Opus 5.5 | high | The mock interview's feedback is judgment on the owner's answers, including catching claims beyond the profile. |
+| Skill gaps and learning plan | `upskill` skill | Sonnet 5.5 | medium | The CLI counts; the model groups wordings, checks the profile and suggests. Rare, and the owner judges the advice. |
+| Draft a reply to an employer's mail, after `mail-check` and a red-flag list | `reply` skill | Opus 5.5 | medium | Employers read it, like the tailored CV, and judging a scam or a trap decides whether to answer at all. It runs in the main session, so mail text never reaches a subagent. Not yet measured. |
+| Suggest outcomes from employers' mail | `inbox` skill | Sonnet 5.5 | medium | A few short threads per run to classify into four kinds; the owner approves every event and status change before it is recorded. Not yet measured. |
+
+Developing is-bul. Pick the session's model and effort in the app:
+
+| Work | Model | Effort |
+|---|---|---|
+| Architecture, data model, filter and scoring rules, agent and skill prompts | Opus 5.5 (Fable 5.2 for the hardest calls) | high to xhigh |
+| Features and fixes in core logic: filter, dedupe, database, CLI | Opus 5.5 | xhigh |
+| Routine code: an adapter like an existing one, a CLI flag, tests | Sonnet 5.5 | high |
+| Mechanical edits: watchlist tokens, keywords, docs | Sonnet 5.5 | low |
+| Searching the codebase | Explore subagent | its default |
+| Review before a commit | `/code-review` | medium |
+
+Revisit after real use: if `job-triage` scores disagree with `/check` on more than about 1 posting in 5, move triage to Sonnet 5.5 at low effort. `stats` shows it as `triageVsCheck`, for checks saved with `save-evals --check` (since 2026-12-12; earlier checks replaced the triage without keeping it).
+
+The orchestrating session is the largest single cost of a round: in the two rounds of 2026-12-11 on Sonnet 5.5 it cost about as much as all their agents together ($2.20 and $3.64 against about $1.76 and $3.18), because every turn re-reads a context of 85k tokens at the start and up to 207k at the end. Each tool call and each agent hand-back is such a turn, so the skills batch CLI calls (several ids per command, one `save-evals` per round) and start triage in batches of 15.

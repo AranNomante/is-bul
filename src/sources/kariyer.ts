@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openDb } from '../db.ts';
-import { keepLocation, laneHint } from '../filter.ts';
+import { keepLocation, laneHint, onsiteElsewhere } from '../filter.ts';
 import { getText } from '../http.ts';
 import { decodeEntities, htmlToText, norm } from '../text.ts';
 import type { Config, Lane, RawJob } from '../types.ts';
@@ -111,7 +111,8 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
   if (!cards.size) throw new Error('kariyer.net: no job cards on any search page (layout changed, or blocked)');
 
   const jobs = [...cards.values()].map((c) => toRawJob(c));
-  // Lists carry no description, so fetch details for new postings the pre-filter would keep, then for stored
+  // Lists carry no description, so fetch details for new postings the pre-filter would keep (on-site in a city the owner
+  // does not accept is not one), then for stored
   // postings that still have card text only (fetch fills those in); core lane first, then remote or in the home city.
   // A stored description without a blank line is card text only: toRawJob adds the detail after one.
   const db = openDb();
@@ -123,7 +124,7 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
   const rank = (j: RawJob): number =>
     (stub(j) ? 10 : 0) + LANE_ORDER.indexOf(laneHint(j.title, config) as Lane) * 2 + (j.remote || norm(j.location).includes(home) ? 0 : 1);
   const wanted = jobs
-    .filter((j) => keepLocation(j.location, j.remote) && laneHint(j.title, config) && stub(j) !== false)
+    .filter((j) => keepLocation(j.location, j.remote) && !onsiteElsewhere(j, config.onsiteCities) && laneHint(j.title, config) && stub(j) !== false)
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, MAX_DETAILS);
   for (const job of wanted) {

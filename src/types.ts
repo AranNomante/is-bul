@@ -58,6 +58,12 @@ export interface Config {
    * `name` and each of `aliases` (big cities, regions such as "latam") are matched as whole words against the location.
    */
   blockedCountries?: BlockedCountry[];
+  /**
+   * Turkish cities where the owner takes on-site or hybrid work, lowercase ("izmir"). A posting the source marks on-site or
+   * hybrid (or whose location says so) in another Turkish city is never stored. Left out: every on-site posting is kept;
+   * an empty list: none that names a Turkish city. On-site work abroad is not affected. `/profile` sets it from `tercihler.md`.
+   */
+  onsiteCities?: string[];
   /** How `/apply`, `/tailor` and `/fill` treat application forms. */
   application?: ApplicationRules;
   /** Optional: fills the placeholders in tailored CVs and cover letters when `pdf` makes the PDFs. Never sent to an agent. */

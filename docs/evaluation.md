@@ -1,6 +1,6 @@
 # Evaluation format and scoring
 
-The job-triage and job-checker agents write evaluations in this shape. `node src/cli.ts save-evals <file>` validates every field and rejects anything else.
+The job-triage and job-checker agents write evaluations in this shape. `node src/cli.ts save-evals <file>...` validates every field and rejects anything else; with `--check` it saves a job-checker evaluation, which replaces the triage and keeps the triage's score and verdict beside it (`stats` compares them). A triage never replaces a check.
 
 ```json
 [
