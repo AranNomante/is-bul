@@ -57,9 +57,11 @@ export function laneHint(title: string, rules: LaneRules, extra = ''): Lane | nu
   return match(t) ?? match(norm(extra)) ?? null;
 }
 
+// Turkish cities a location may name.
+const TR_CITIES = String.raw`istanbul|ankara|izmir|antalya|bursa|kocaeli|gebze|eskişehir`;
 // Places that on their own make a posting reachable from Turkey ("tr" is Lever's country code).
 const LOC_OPEN = words(
-  String.raw`anywhere|worldwide|world-wide|global(ly)?|emea|europe|european|eu|cet|cest|eet|international|turkey|türkiye|turkiye|tr|istanbul|ankara|izmir|antalya|bursa|kocaeli|gebze|eskişehir`,
+  String.raw`anywhere|worldwide|world-wide|global(ly)?|emea|europe|european|eu|cet|cest|eet|international|turkey|türkiye|turkiye|tr|${TR_CITIES}`,
 );
 const LOC_REMOTE = words(String.raw`remote|remotely|distributed|wfh|work from home|home office|uzaktan`);
 // Without one of the open places above, these usually exclude a candidate living in Turkey:
@@ -74,6 +76,28 @@ export function keepLocation(location: string, remote: boolean | null): boolean 
   const loc = norm(location.replace(/https?:\/\/\S+/g, ' '));
   if (LOC_OPEN.test(loc)) return true;
   return (remote === true || LOC_REMOTE.test(loc)) && !LOC_CLOSED.test(loc) && !US_STATE_CODE.test(loc);
+}
+
+// A work model named in the location, for sources without a remote flag ("Istanbul (Hybrid)"; kariyer.net adds "İş Yerinde").
+const LOC_ONSITE = words(String.raw`on-?site|in[- ]office|office[- ]based|hybrid|hibrit|iş yerinde`);
+const TR_CITY = words(TR_CITIES);
+// What freehire adds to a posting open to many countries (src/sources/freehire.ts), in rows stored before 0.6.1 too: no place of work.
+const OPEN_TO_MANY = /;\s*(?:open to turkey|freehire's guess: turkey) and \d+ other countries$/;
+
+/**
+ * An on-site or hybrid posting in a Turkish city that is not on `onsiteCities` (config.json): the source's remote flag says
+ * not remote, or the location names an on-site or hybrid work model and no remote one. Without `onsiteCities` nothing is
+ * dropped, and an empty list drops every one that names a Turkish city. A location that names no city (only "Türkiye"), or
+ * a place abroad, is left to the evaluation: on-site work abroad depends on visa and relocation terms in the text.
+ */
+export function onsiteElsewhere(job: Pick<RawJob, 'location'> & Partial<Pick<RawJob, 'source' | 'remote'>>, cities?: string[]): boolean {
+  if (!cities) return false;
+  const place = norm(job.location).replace(OPEN_TO_MANY, '');
+  const onsite = job.remote === false || (job.remote !== true && LOC_ONSITE.test(place) && !LOC_REMOTE.test(place));
+  // kariyer.net lists postings in Turkey only, by city.
+  const turkishCity = job.source === 'kariyer' || (TR_CITY.test(place) && !LOC_CLOSED.test(place));
+  if (!onsite || !turkishCity) return false;
+  return !(cities.length && words(cities.map((c) => escapeRe(norm(c))).join('|')).test(place));
 }
 
 /** Postings first published longer ago than this are left out: mostly evergreen or ghost listings. */
@@ -134,21 +158,22 @@ export function inBlockedCountry(location: string, countries: BlockedCountry[] =
 }
 
 /** The config lists `dropReason` checks. */
-export type Blocklists = Pick<Config, 'blockedCompanies' | 'blockedCountries'>;
+export type Blocklists = Pick<Config, 'blockedCompanies' | 'blockedCountries' | 'onsiteCities'>;
 
 /**
  * Why a posting is left out regardless of lane and reach, or null: too old, a blocked company, an AI interview,
- * a location in a blocked country.
+ * a location in a blocked country, on-site or hybrid in a Turkish city the owner does not accept.
  */
 export function dropReason(
-  job: Pick<RawJob, 'company' | 'url' | 'description' | 'postedAt' | 'location'>,
+  job: Pick<RawJob, 'company' | 'url' | 'description' | 'postedAt' | 'location'> & Partial<Pick<RawJob, 'source' | 'remote'>>,
   lists: Blocklists = {},
   now = Date.now(),
-): 'stale' | 'blocked' | 'ai-interview' | 'blocked-country' | null {
+): 'stale' | 'blocked' | 'ai-interview' | 'blocked-country' | 'onsite' | null {
   if (isStale(job.postedAt, now)) return 'stale';
   if (isBlocked(job, lists.blockedCompanies?.map((b) => b.name))) return 'blocked';
   if (hasAiInterview(job.description)) return 'ai-interview';
   if (inBlockedCountry(job.location, lists.blockedCountries)) return 'blocked-country';
+  if (onsiteElsewhere(job, lists.onsiteCities)) return 'onsite';
   return null;
 }
 
@@ -158,7 +183,7 @@ export function dropReason(
  */
 export function prefilter(
   job: RawJob,
-  config: Pick<Config, 'keywords' | 'languages' | 'lanes' | 'excludeTitles' | 'blockedCompanies' | 'blockedCountries'>,
+  config: Pick<Config, 'keywords' | 'languages' | 'lanes' | 'excludeTitles' | 'blockedCompanies' | 'blockedCountries' | 'onsiteCities'>,
   now = Date.now(),
 ): { lane: Lane; relevance: number } | null {
   if (dropReason(job, config, now)) return null;

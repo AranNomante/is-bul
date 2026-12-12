@@ -41,7 +41,10 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
       requirements TEXT NOT NULL,
       verdict TEXT NOT NULL,
       summary TEXT NOT NULL,
-      evaluated_at TEXT NOT NULL
+      evaluated_at TEXT NOT NULL,
+      kind TEXT,
+      triage_score INTEGER,
+      triage_verdict TEXT
     );
     CREATE TABLE IF NOT EXISTS fetch_log (
       source_key TEXT PRIMARY KEY,
@@ -59,7 +62,21 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
   `);
   addFlags(db);
   addAppliedAt(db);
+  addEvalKind(db);
   return db;
+}
+
+/**
+ * `evaluations.kind` is `triage` or `check` (`save-evals --check`). When a check replaces a triage, `triage_score` and
+ * `triage_verdict` keep the triage's, so `stats` can compare the two. A database made before them gets the columns empty, with
+ * no row changed: the kind of its rows is unknown.
+ */
+function addEvalKind(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(evaluations)').all() as unknown as { name: string }[];
+  if (columns.some((c) => c.name === 'kind')) return;
+  db.exec('ALTER TABLE evaluations ADD COLUMN kind TEXT');
+  db.exec('ALTER TABLE evaluations ADD COLUMN triage_score INTEGER');
+  db.exec('ALTER TABLE evaluations ADD COLUMN triage_verdict TEXT');
 }
 
 /**

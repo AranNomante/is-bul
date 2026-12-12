@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { applySheet } from '../src/sheet.ts';
+
+function withFolder(name: string, files: Record<string, string>, run: (folder: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), 'isbul-sheet-'));
+  const folder = join(dir, name);
+  mkdirSync(folder);
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(folder, file), text);
+  try {
+    run(folder);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const job = { id: 'ashby:acme:1', company: 'Acme', title: 'Backend Engineer', url: 'https://jobs.ashbyhq.com/acme/1', status: 'evaluated' };
+
+test('applySheet lists the files as links, the form page, the missing PDFs and the check-before-sending part', () => {
+  const files = {
+    'cv.md': '# Ada',
+    'cover-letter.md': 'Dear Acme',
+    'Ada-Lovelace-CV.pdf': '%PDF',
+    'form.md': 'Cover letter: optional.\nForm: https://jobs.ashbyhq.com/acme/1/application\n1. Why Acme? Because.',
+    'notes.md': '## Posting\nAcme\n## Check before sending\n- Confirm the dates.\n### Detail\nKept.\n## Review\nTwo edits.',
+  };
+  withFolder('ashby_acme_1', files, (folder) => {
+    const lines = applySheet(folder, 'out/ashby_acme_1', job);
+    assert.deepEqual(lines.slice(0, 8), [
+      'Acme - Backend Engineer',
+      'Apply at: https://jobs.ashbyhq.com/acme/1',
+      'Form: https://jobs.ashbyhq.com/acme/1/application',
+      'Folder: [out/ashby_acme_1/](out/ashby_acme_1/)',
+      'Upload: [Ada-Lovelace-CV.pdf](out/ashby_acme_1/Ada-Lovelace-CV.pdf)',
+      'To edit: [cv.md](out/ashby_acme_1/cv.md), [cover-letter.md](out/ashby_acme_1/cover-letter.md)',
+      'To read: [form.md](out/ashby_acme_1/form.md), [notes.md](out/ashby_acme_1/notes.md)',
+      'Missing: the cover letter PDF; make them with node src/cli.ts pdf ashby:acme:1',
+    ]);
+    const text = lines.join('\n');
+    assert.match(text, /--- form\.md\nCover letter: optional\./);
+    assert.match(text, /--- notes\.md, check before sending\n- Confirm the dates\.\n### Detail\nKept\.\n\nAfter applying/);
+    assert.doesNotMatch(text, /Two edits/);
+  });
+});
+
+test('applySheet reads the Turkish heading, shows email.txt, and says when there is no cover letter', () => {
+  const files = {
+    'cv.md': '# Ada',
+    'cv.pdf': '%PDF',
+    'email.md': 'To: ik@acme.example',
+    'email.txt': 'To: ik@acme.example\nSubject: Başvuru',
+    'notes.md': '## İlan\nAcme\n## Göndermeden önce kontrol et\n- Tarihleri doğrula.',
+  };
+  withFolder('kariyer_1', files, (folder) => {
+    const text = applySheet(folder, 'out/kariyer_1', { ...job, id: 'kariyer:1', status: 'applied' }).join('\n');
+    assert.match(text, /No cover letter: the form does not ask for one/);
+    assert.match(text, /--- email\.txt, to send from your own mail\nTo: ik@acme\.example\nSubject: Başvuru/);
+    assert.match(text, /--- notes\.md, check before sending\n- Tarihleri doğrula\.$/);
+    assert.doesNotMatch(text, /Missing|After applying/);
+  });
+});

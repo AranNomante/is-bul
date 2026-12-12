@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT, twinLookup } from './db.ts';
+import { LANES, saveEvaluations, VERDICTS } from './evals.ts';
 import { dropReason, prefilter } from './filter.ts';
 import { guard } from './guard.ts';
 import { getStatus } from './http.ts';
@@ -10,11 +11,12 @@ import { checkMail, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, markdownToPdf, parseCheck, pdfPages } from './pdf.ts';
 import { renderDashboard, reportData, STATUSES } from './report.ts';
+import { applySheet, type SheetJob } from './sheet.ts';
 import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { parseWebResults } from './sources/websearch.ts';
-import { dedupeKey, mergeLocations } from './text.ts';
+import { dedupeKey, excerpt, mergeLocations } from './text.ts';
 import type { Config, RawJob } from './types.ts';
 import { evalRows, GOOD_FIT_SCORE, rankGaps } from './upskill.ts';
 
@@ -27,18 +29,23 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts websearch-save <file.json>
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
-  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--chars 3500] [--flagged] [--out <file>]
+  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--batches 1] [--chars 3500] [--flagged] [--out <file>]
       Untriaged postings as JSON, most relevant first; flagged postings only with --flagged, after the owner allows it.
-  node src/cli.ts show <id|url> [--out <file>]
-      One posting with its evaluation and flags, as JSON.
-      With --out, pending and show write the JSON to the file and print one line.
-  node src/cli.ts save-evals <file.json>
-      Store evaluations: a JSON array, or one object.
+      A description over --chars loses its boilerplate lines first, then keeps its opening and the later lines that name
+      requirements, location or pay; "[...]" marks a gap. --batches N writes up to N files of --limit postings each, to
+      --out with {n} for the batch number (data/tmp/batch-{n}.json), and no file for an empty batch.
+  node src/cli.ts show <id|url> [<id|url>...] [--out <file>]
+      Postings with their evaluation and flags, as JSON. For several, --out names the files with {id} for the posting id,
+      ":" written as "_" (data/tmp/apply-{id}.json).
+      With --out, pending and show write the JSON to files and print one line each.
+  node src/cli.ts save-evals <file.json> [<file.json>...] [--check]
+      Store evaluations: each file a JSON array, or one object. --check marks detailed checks (job-checker): a check
+      replaces a triage and keeps the triage's score and verdict beside it; a triage never replaces a check.
   node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--json]
       Evaluated postings, newest first and best score first among equal ages, with each posting's age in days
       (since first published, or first seen when the source gives no date); --days counts back from the evaluation date.
-  node src/cli.ts status <id> <status> [--note "..."]
-      Track an application. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped|closed.
+  node src/cli.ts status <id> [<id>...] <status> [--note "..."]
+      Track applications. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped|closed.
       The first time a posting is marked applied, the date is kept for outcome --silent.
   node src/cli.ts outcome <id> <kind> [date] [notes...] [--set-status]
       Record what came of an application. Kind: reply|rejection|interview|offer|followup_sent|other; date YYYY-MM-DD,
@@ -58,12 +65,13 @@ const USAGE = `is-bul (run from the repository root)
       to an AI (also in attributes, script, style and title), and links whose text shows another site; lists the
       domains it links to. A .html file is the HTML part, any other the plain text. Only files in data/tmp, and they
       are deleted after reading: no mail text stays on disk.
-  node src/cli.ts alive <id|url>
-      One request to the posting's source: prints open, closed or unknown with the reason. On a clear closed signal
+  node src/cli.ts alive <id|url> [<id|url>...]
+      One request per posting to its source: prints open, closed or unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice, freehire's closed date) a posting not yet
       acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403; HN, Remotive, Remote OK and LinkedIn have
       no check.
   node src/cli.ts stats
+      Counts by source, status and lane, and how detailed checks moved the triage's scores and verdicts.
   node src/cli.ts report [--out <file>]
       One offline HTML page from the database, read-only: funnel by status, postings by source and lane, score histogram,
       evaluations and average score per week. Written to out/dashboard.html, or --out; prints the path.
@@ -72,28 +80,14 @@ const USAGE = `is-bul (run from the repository root)
       is missing, how many of those require it, and all postings where it is missing; most good-fit postings first.
   node src/cli.ts form <id> [--out <file>]
       The application form's questions as JSON (Greenhouse only; other sources have no public form API).
-  node src/cli.ts pdf <id|folder>
+  node src/cli.ts pdf <id|folder> [<id|folder>...]
       cv.md and cover-letter.md of out/<id>/ (or the folder) to <Name>-CV.pdf and <Name>-Cover-Letter.pdf,
       contact details filled from config.json, leftover brackets and TODOs and a CV over two pages flagged;
       email.md, if there, to email.txt with the same contact details; prints where to apply and what to send.
-      Needs pandoc and Chrome or Edge; with pdftotext it also reads the CV PDF back and reports what an ATS would lose.`;
-
-const LANES = ['core', 'diploma', 'easy'];
-const REMOTE = ['eligible', 'not_eligible', 'unclear', 'onsite_tr', 'onsite_abroad'];
-const VERDICTS = ['apply', 'maybe', 'skip'];
-const REQ_STATUSES = ['met', 'partial', 'missing'];
-
-/** What the triage and check agents write; see docs/evaluation.md. */
-interface Evaluation {
-  id: string;
-  lane: string;
-  score: number;
-  remote: string;
-  remoteEvidence: string;
-  requirements: unknown[];
-  verdict: string;
-  summary: string;
-}
+      Needs pandoc and Chrome or Edge; with pdftotext it also reads the CV PDF back and reports what an ATS would lose.
+  node src/cli.ts sheet <id|folder> [<id|folder>...]
+      What to send and where, read-only: the posting and form URLs, the folder's files as Markdown links (to upload, edit
+      and read), missing PDFs, email.txt, form.md and the "check before sending" part of notes.md.`;
 
 function fail(message: string): never {
   console.error(message);
@@ -110,7 +104,9 @@ const { values: opts, positionals: args } = parseArgs({
     lane: { type: 'string' },
     limit: { type: 'string' },
     offset: { type: 'string' },
+    batches: { type: 'string' },
     chars: { type: 'string' },
+    check: { type: 'boolean' },
     out: { type: 'string' },
     min: { type: 'string' },
     verdict: { type: 'string' },
@@ -179,20 +175,25 @@ function readConfig(): Config {
 
 /**
  * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder, no recorded event) that the
- * pre-filter now drops: older than MAX_AGE_DAYS, a blocked company, an AI interview, or a blocked country. They would only cost triage tokens.
+ * pre-filter now drops: older than MAX_AGE_DAYS, a blocked company, an AI interview, a blocked country, or on-site in a Turkish
+ * city outside `onsiteCities`. They would only cost triage tokens.
  */
 function removeDropped(config: Config): string {
-  const rows = db
-    .prepare(`SELECT id, company, url, description, location, posted_at FROM jobs
+  const rows = (
+    db
+      .prepare(`SELECT id, source, company, url, description, location, remote, posted_at FROM jobs
       WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)`)
-    .all() as unknown as {
-    id: string;
-    company: string;
-    url: string;
-    description: string;
-    location: string;
-    posted_at: string | null;
-  }[];
+      .all() as unknown as {
+      id: string;
+      source: RawJob['source'];
+      company: string;
+      url: string;
+      description: string;
+      location: string;
+      remote: number | null;
+      posted_at: string | null;
+    }[]
+  ).map((r) => ({ ...r, remote: r.remote === null ? null : r.remote === 1 }));
   const counts: Record<string, number> = {};
   const delEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
   const delJob = db.prepare('DELETE FROM jobs WHERE id = ?');
@@ -356,12 +357,15 @@ function websearchSave(file: string): void {
   reportPending(storeJobs(config, 'websearch', jobs, now()), '');
 }
 
-/** Prints JSON, or with --out writes it to a file and prints one line, so a subagent can read it without it passing through the caller. */
-function emit(data: unknown, note: string): void {
+/**
+ * Prints JSON, or writes it to `file` (--out by default) and prints one line, so a subagent can read it without it passing
+ * through the caller.
+ */
+function emit(data: unknown, note: string, file = opts.out): void {
   const json = JSON.stringify(data, null, 2);
-  if (opts.out) {
-    writeFileSync(opts.out, json);
-    console.log(`${note} -> ${opts.out}`);
+  if (file) {
+    writeFileSync(file, json);
+    console.log(`${note} -> ${file}`);
   } else {
     console.log(json);
   }
@@ -369,85 +373,66 @@ function emit(data: unknown, note: string): void {
 
 function pending(): void {
   const chars = int(opts.chars, 3500);
-  const rows = db
-    .prepare(`SELECT j.id, j.company, j.title, j.location, j.lane_hint AS laneHint, j.salary, j.posted_at AS postedAt, j.url, j.description
+  const limit = int(opts.limit, 10);
+  const offset = int(opts.offset, 0);
+  const batches = int(opts.batches, 1);
+  if (batches < 1) fail('--batches must be 1 or more');
+  if (batches > 1 && !opts.out?.includes('{n}')) fail('--batches needs --out with {n} in the file name, e.g. --out data/tmp/batch-{n}.json');
+  const query = db.prepare(`SELECT j.id, j.company, j.title, j.location, j.lane_hint AS laneHint, j.salary, j.posted_at AS postedAt, j.url, j.description
       FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
       WHERE e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1) AND (?4 OR j.flags = '')
       ORDER BY j.relevance DESC, j.first_seen DESC
-      LIMIT ?2 OFFSET ?3`)
-    .all(opts.lane ?? null, int(opts.limit, 10), int(opts.offset, 0), opts.flagged ? 1 : 0);
-  for (const r of rows) {
-    const d = String(r.description);
-    if (d.length > chars) r.description = `${d.slice(0, chars)} [...]`;
+      LIMIT ?2 OFFSET ?3`);
+  let total = 0;
+  for (let n = 1; n <= batches; n++) {
+    const rows = query.all(opts.lane ?? null, limit, offset + (n - 1) * limit, opts.flagged ? 1 : 0);
+    // Several batches: an empty one ends the run and gets no file, so no agent is started for it.
+    if (batches > 1 && !rows.length) break;
+    for (const r of rows) r.description = excerpt(String(r.description), chars);
+    emit(rows, `${rows.length} postings`, opts.out?.replaceAll('{n}', String(n)));
+    total += rows.length;
   }
-  emit(rows, `${rows.length} postings`);
+  if (batches > 1) console.log(`${total} postings in ${Math.ceil(total / limit)} batch file(s)`);
 }
 
-function show(ref: string): void {
-  const job = db.prepare('SELECT * FROM jobs WHERE id = ? OR url = ?').get(ref, ref);
-  if (!job) fail(`No posting with id or URL ${ref}`);
-  const evaluation = db.prepare('SELECT * FROM evaluations WHERE job_id = ?').get(String(job.id));
-  if (evaluation) evaluation.requirements = JSON.parse(String(evaluation.requirements));
-  emit({ ...job, evaluation: evaluation ?? null }, `${job.company} - ${job.title}${job.flags ? ` (FLAGGED: ${job.flags})` : ''}`);
-}
+/** The posting id as a file or folder name: Windows paths cannot hold `:`. */
+const fileId = (id: string): string => id.replaceAll(':', '_');
 
-function validate(v: unknown): string | null {
-  if (!v || typeof v !== 'object') return 'not an object';
-  const e = v as Record<string, unknown>;
-  if (typeof e.id !== 'string') return 'id must be a string';
-  if (!LANES.includes(e.lane as string)) return `lane must be ${LANES.join('|')}`;
-  if (typeof e.score !== 'number' || !Number.isInteger(e.score) || e.score < 0 || e.score > 100) {
-    return 'score must be a whole number from 0 to 100';
-  }
-  if (!REMOTE.includes(e.remote as string)) return `remote must be ${REMOTE.join('|')}`;
-  if (typeof e.remoteEvidence !== 'string') return 'remoteEvidence must be a string';
-  if (!VERDICTS.includes(e.verdict as string)) return `verdict must be ${VERDICTS.join('|')}`;
-  if (typeof e.summary !== 'string' || !e.summary.trim()) return 'summary must be a non-empty string';
-  if (!Array.isArray(e.requirements) || e.requirements.length === 0) return 'requirements must be a non-empty array';
-  for (const r of e.requirements as Record<string, unknown>[]) {
-    if (typeof r?.req !== 'string' || !REQ_STATUSES.includes(r.status as string) || typeof r.critical !== 'boolean' || typeof r.note !== 'string') {
-      return 'every requirement needs req (string), status (met|partial|missing), critical (boolean) and note (string)';
+function show(refs: string[]): void {
+  if (refs.length > 1 && !opts.out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-{id}.json');
+  for (const ref of refs) {
+    const job = db.prepare('SELECT * FROM jobs WHERE id = ? OR url = ?').get(ref, ref);
+    if (!job) {
+      if (refs.length === 1) fail(`No posting with id or URL ${ref}`);
+      console.error(`No posting with id or URL ${ref}`);
+      process.exitCode = 1;
+      continue;
     }
+    const evaluation = db.prepare('SELECT * FROM evaluations WHERE job_id = ?').get(String(job.id));
+    if (evaluation) evaluation.requirements = JSON.parse(String(evaluation.requirements));
+    const note = `${job.company} - ${job.title}${job.flags ? ` (FLAGGED: ${job.flags})` : ''}`;
+    emit({ ...job, evaluation: evaluation ?? null }, refs.length > 1 ? `${job.id} ${note}` : note, opts.out?.replaceAll('{id}', fileId(String(job.id))));
   }
-  return null;
 }
 
-function saveEvals(file: string): void {
-  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-  const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
-  const exists = db.prepare('SELECT 1 FROM jobs WHERE id = ?');
-  const upsert = db.prepare(`INSERT INTO evaluations
-    (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (job_id) DO UPDATE SET lane = excluded.lane, score = excluded.score, remote = excluded.remote,
-      remote_evidence = excluded.remote_evidence, requirements = excluded.requirements, verdict = excluded.verdict,
-      summary = excluded.summary, evaluated_at = excluded.evaluated_at`);
-  const markEvaluated = db.prepare(`UPDATE jobs SET status = 'evaluated' WHERE id = ? AND status = 'new'`);
-  const errors: string[] = [];
-  let saved = 0;
+/** Each file in turn (src/evals.ts); a file that cannot be read or parsed is reported and the others are still saved. */
+function saveEvals(files: string[], check: boolean): void {
   const ts = now();
-  transaction(() => {
-    items.forEach((item, i) => {
-      const problem = validate(item);
-      const label = `#${i} ${typeof (item as { id?: unknown })?.id === 'string' ? (item as { id: string }).id : ''}`;
-      if (problem) {
-        errors.push(`${label}: ${problem}`);
-        return;
-      }
-      const e = item as Evaluation;
-      if (!exists.get(e.id)) {
-        errors.push(`${label}: no such posting`);
-        return;
-      }
-      upsert.run(e.id, e.lane, e.score, e.remote, e.remoteEvidence, JSON.stringify(e.requirements), e.verdict, e.summary, ts);
-      markEvaluated.run(e.id);
-      saved++;
-    });
-  });
-  console.log(`${saved} evaluation(s) saved.`);
-  if (errors.length) {
-    console.error(`${errors.length} rejected:\n${errors.join('\n')}`);
-    process.exitCode = 1;
+  for (const file of files) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (e) {
+      console.error(`${file}: not saved: ${e instanceof Error ? e.message : e}`);
+      process.exitCode = 1;
+      continue;
+    }
+    const { saved, errors } = saveEvaluations(db, Array.isArray(parsed) ? parsed : [parsed], check, ts);
+    console.log(`${file}: ${saved} evaluation(s) saved.`);
+    if (errors.length) {
+      console.error(`${file}: ${errors.length} rejected:\n${errors.join('\n')}`);
+      process.exitCode = 1;
+    }
   }
 }
 
@@ -497,16 +482,20 @@ function list(): void {
   }
 }
 
-function setStatus(id: string, status: string): void {
+function setStatus(ids: string[], status: string): void {
   if (!STATUSES.includes(status)) fail(`Status must be one of ${STATUSES.join('|')}`);
   const note = opts.note ? `${now().slice(0, 10)} ${status}: ${opts.note}\n` : '';
   // The first time a posting is marked applied is kept: `outcome --silent` counts from it.
-  const { changes } = db
-    .prepare(`UPDATE jobs SET status = ?1, notes = notes || ?2,
-      applied_at = CASE WHEN ?1 = 'applied' THEN coalesce(applied_at, ?3) ELSE applied_at END WHERE id = ?4`)
-    .run(status, note, now(), id);
-  if (!changes) fail(`No posting with id ${id}`);
-  console.log(`${id} -> ${status}`);
+  const update = db.prepare(`UPDATE jobs SET status = ?1, notes = notes || ?2,
+      applied_at = CASE WHEN ?1 = 'applied' THEN coalesce(applied_at, ?3) ELSE applied_at END WHERE id = ?4`);
+  for (const id of ids) {
+    if (!update.run(status, note, now(), id).changes) {
+      console.error(`No posting with id ${id}`);
+      process.exitCode = 1;
+      continue;
+    }
+    console.log(`${id} -> ${status}`);
+  }
 }
 
 /** `outcome <id> <kind> [date] [notes...]`, `outcome <id>` or `outcome --silent [days]`. */
@@ -616,32 +605,41 @@ function mailCheck(files: string[]): void {
   console.log(`Deleted: ${files.join(', ')}`);
 }
 
-async function alive(ref: string): Promise<void> {
-  const job = db.prepare('SELECT id, source, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
-    | { id: string; source: string; url: string; status: string }
-    | undefined;
-  if (!job) fail(`No posting with id or URL ${ref}`);
-  const request = aliveRequest(job);
-  if (!request) {
-    console.log(`unknown: no closed check for ${job.source}`);
-    return;
+/** One request per posting, one after another; with several, each line starts with the posting's id. */
+async function alive(refs: string[]): Promise<void> {
+  for (const ref of refs) {
+    const job = db.prepare('SELECT id, source, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
+      | { id: string; source: string; url: string; status: string }
+      | undefined;
+    if (!job) {
+      if (refs.length === 1) fail(`No posting with id or URL ${ref}`);
+      console.error(`No posting with id or URL ${ref}`);
+      process.exitCode = 1;
+      continue;
+    }
+    const prefix = refs.length > 1 ? `${job.id}: ` : '';
+    const request = aliveRequest(job);
+    if (!request) {
+      console.log(`${prefix}unknown: no closed check for ${job.source}`);
+      continue;
+    }
+    let result: Alive;
+    try {
+      const { status, body } = await getStatus(request.url, request.accept);
+      result = judgeAlive(job, status, body);
+    } catch (e) {
+      result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };
+    }
+    // An application keeps its status; only a posting the owner has not acted on becomes closed.
+    let marked = '';
+    if (result.state === 'closed' && ['new', 'evaluated', 'saved'].includes(job.status)) {
+      db.prepare(`UPDATE jobs SET status = 'closed', notes = notes || ? WHERE id = ?`).run(`${now().slice(0, 10)} closed: ${result.reason}\n`, job.id);
+      marked = `; ${job.id} -> closed`;
+    } else if (result.state === 'closed') {
+      marked = `; status ${job.status} kept`;
+    }
+    console.log(`${prefix}${result.state}: ${result.reason}${marked}`);
   }
-  let result: Alive;
-  try {
-    const { status, body } = await getStatus(request.url, request.accept);
-    result = judgeAlive(job, status, body);
-  } catch (e) {
-    result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };
-  }
-  // An application keeps its status; only a posting the owner has not acted on becomes closed.
-  let marked = '';
-  if (result.state === 'closed' && ['new', 'evaluated', 'saved'].includes(job.status)) {
-    db.prepare(`UPDATE jobs SET status = 'closed', notes = notes || ? WHERE id = ?`).run(`${now().slice(0, 10)} closed: ${result.reason}\n`, job.id);
-    marked = `; ${job.id} -> closed`;
-  } else if (result.state === 'closed') {
-    marked = `; status ${job.status} kept`;
-  }
-  console.log(`${result.state}: ${result.reason}${marked}`);
 }
 
 function stats(): void {
@@ -654,6 +652,12 @@ function stats(): void {
         pendingByLane: q(`SELECT j.lane_hint AS lane, COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
           WHERE e.job_id IS NULL AND j.status = 'new' GROUP BY j.lane_hint`),
         verdictsByLane: q('SELECT lane, verdict, COUNT(*) AS n FROM evaluations GROUP BY lane, verdict ORDER BY lane, verdict'),
+        // Detailed checks of triaged postings: how often the check changed the verdict, and by how much the score.
+        triageVsCheck: db
+          .prepare(`SELECT COUNT(*) AS checked, COALESCE(SUM(verdict != triage_verdict), 0) AS verdictChanged,
+            ROUND(AVG(ABS(score - triage_score)), 1) AS meanScoreChange
+            FROM evaluations WHERE kind = 'check' AND triage_score IS NOT NULL`)
+          .get(),
       },
       null,
       2,
@@ -683,7 +687,7 @@ function upskill(): void {
 
 /** Folder for a stored posting: `out/<id>/`, with `:` replaced (Windows paths cannot hold it). */
 function outFolder(id: string): string {
-  return join(ROOT, 'out', id.replaceAll(':', '_'));
+  return join(ROOT, 'out', fileId(id));
 }
 
 async function form(id: string): Promise<void> {
@@ -700,17 +704,30 @@ async function form(id: string): Promise<void> {
   emit({ id: job.id, company: job.company, title: job.title, url: job.url, from: 'Greenhouse Job Board API', questions }, `${job.company} - ${job.title}: ${questions.length} questions`);
 }
 
-function pdf(ref: string): void {
+/** Each posting or folder in turn; one that fails is reported and the others still get their PDFs. */
+function pdf(refs: string[]): void {
+  const pandoc = findPandoc();
+  const browser = findBrowser();
+  if (!pandoc) fail('pandoc not found: install it (https://pandoc.org/installing.html), or paste the Markdown into Google Docs and download it as PDF');
+  if (!browser) fail('No Chrome or Edge found to print the PDF: install one, or paste the Markdown into Google Docs and download it as PDF');
+  refs.forEach((ref, i) => {
+    if (i) console.log('');
+    try {
+      pdfOne(ref, { pandoc, browser });
+    } catch (e) {
+      console.error(`${ref}: ${e instanceof Error ? e.message : e}`);
+      process.exitCode = 1;
+    }
+  });
+}
+
+function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
   const job = db.prepare('SELECT id, company, title, url, status, description FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
     | { id: string; company: string; title: string; url: string; status: string; description: string }
     | undefined;
   // Absolute, because the headless browser resolves a relative --print-to-pdf path against its own directory.
   const folder = job ? outFolder(job.id) : resolve(ref);
-  if (!existsSync(join(folder, 'cv.md'))) fail(`No cv.md in ${folder}: run /tailor or /cv first`);
-  const pandoc = findPandoc();
-  const browser = findBrowser();
-  if (!pandoc) fail('pandoc not found: install it (https://pandoc.org/installing.html), or paste the Markdown into Google Docs and download it as PDF');
-  if (!browser) fail('No Chrome or Edge found to print the PDF: install one, or paste the Markdown into Google Docs and download it as PDF');
+  if (!existsSync(join(folder, 'cv.md'))) throw new Error(`No cv.md in ${folder}: run /tailor or /cv first`);
   const tmp = join(ROOT, 'data', 'tmp');
   mkdirSync(tmp, { recursive: true });
   const { contact, keywords } = readConfig();
@@ -721,7 +738,7 @@ function pdf(ref: string): void {
   const parseReport: string[] = [];
   for (const name of ['cv', 'cover-letter'] as const) {
     if (!existsSync(join(folder, `${name}.md`))) continue;
-    const out = markdownToPdf(folder, name, contact, tmp, { pandoc, browser });
+    const out = markdownToPdf(folder, name, contact, tmp, tools);
     out.missing.forEach((m) => missing.add(m));
     if (out.leftovers.length) warnings.push(`${name}.md still holds ${out.leftovers.join(', ')}: fix it before sending, then run pdf again`);
     const pages = name === 'cv' ? pdfPages(readFileSync(out.pdf)) : null;
@@ -759,6 +776,21 @@ function pdf(ref: string): void {
   if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) console.log(`After applying: node src/cli.ts status ${job.id} applied`);
 }
 
+/** `sheet <id|folder> [<id|folder>...]`: src/sheet.ts; reads only. */
+function sheet(refs: string[]): void {
+  refs.forEach((ref, i) => {
+    if (i) console.log('\n======\n');
+    const job = db.prepare('SELECT id, company, title, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as SheetJob | undefined;
+    const folder = job ? outFolder(job.id) : resolve(ref);
+    if (!existsSync(folder)) {
+      console.error(`${ref}: no folder ${folder}: run /tailor first`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(applySheet(folder, relative(ROOT, folder).replaceAll('\\', '/'), job).join('\n'));
+  });
+}
+
 switch (command) {
   case 'fetch':
     await fetchAll();
@@ -770,16 +802,19 @@ switch (command) {
     pending();
     break;
   case 'show':
-    show(arg(0, 'show <id|url>'));
+    arg(0, 'show <id|url> [<id|url>...] [--out <file>]');
+    show(args);
     break;
   case 'save-evals':
-    saveEvals(arg(0, 'save-evals <file.json>'));
+    arg(0, 'save-evals <file.json> [<file.json>...] [--check]');
+    saveEvals(args, !!opts.check);
     break;
   case 'list':
     list();
     break;
   case 'status':
-    setStatus(arg(0, 'status <id> <status>'), arg(1, 'status <id> <status>'));
+    arg(1, 'status <id> [<id>...] <status>');
+    setStatus(args.slice(0, -1), args.at(-1) as string);
     break;
   case 'outcome':
     outcome();
@@ -791,7 +826,8 @@ switch (command) {
     mailCheck(args);
     break;
   case 'alive':
-    await alive(arg(0, 'alive <id|url>'));
+    arg(0, 'alive <id|url> [<id|url>...]');
+    await alive(args);
     break;
   case 'stats':
     stats();
@@ -806,7 +842,12 @@ switch (command) {
     await form(arg(0, 'form <id>'));
     break;
   case 'pdf':
-    pdf(arg(0, 'pdf <id|folder>'));
+    arg(0, 'pdf <id|folder> [<id|folder>...]');
+    pdf(args);
+    break;
+  case 'sheet':
+    arg(0, 'sheet <id|folder> [<id|folder>...]');
+    sheet(args);
     break;
   default:
     console.log(USAGE);

@@ -29,7 +29,8 @@ export async function fetchLever(c: Company): Promise<RawJob[]> {
       company: c.name,
       title: j.text.trim(),
       location: unique([j.categories?.location, ...(j.categories?.allLocations ?? []), j.country]).join(' / '),
-      remote: j.workplaceType ? j.workplaceType === 'remote' : null,
+      // "unspecified" says nothing: not a sign of on-site work.
+      remote: j.workplaceType && j.workplaceType !== 'unspecified' ? j.workplaceType === 'remote' : null,
       url: j.hostedUrl,
       description: [
         j.descriptionPlain ?? htmlToText(j.description ?? ''),
