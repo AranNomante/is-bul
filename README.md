@@ -14,7 +14,7 @@ Type `/apply` in Claude Code. It walks you through one round:
 
 1. **Find.** It fetches new postings, drops those that cannot fit (too old, a blocked company, a place you cannot work from, and so on) and scores the rest against your CV from 0 to 100. You get a table of the best matches.
 2. **Check.** You pick the ones you like. It goes through each posting's requirements and tells you which you meet, which you partly meet and which you miss.
-3. **Tailor.** You pick again. For each posting it writes a CV, a cover letter, notes for you and suggested answers to the application form, as Markdown and PDF, and tells you where to apply. A second agent then reads them as the hiring manager would, and its edits are applied once.
+3. **Tailor.** You pick again, and for each posting whether to send your general CV (from `/cv`) or a tailored one; the check says which it recommends. For a tailored posting it writes a CV, a cover letter, notes for you and suggested answers to the application form, as Markdown and PDF, and tells you where to apply; with the general CV it writes only the answers, letter or email the form needs. A second agent then reads them as the hiring manager would, and its edits are applied once.
 4. **Apply.** You read the files and send the application yourself. Say which ones you sent, and it marks them as applied so they do not come back.
 
 It waits for your answer before every step and never sends anything itself.

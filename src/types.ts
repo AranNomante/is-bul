@@ -91,6 +91,8 @@ export interface BlockedCountry {
 export interface ApplicationRules {
   /** Skip a posting whose application form asks for a video answer (Record Video, Upload Video). */
   skipVideoForms?: boolean;
+  /** The order `list` uses without --sort: `newest` (the default) or `score` (best score, then freshest, then remote first). */
+  listSort?: 'newest' | 'score';
 }
 
 /** An empty string means the owner has none: `pdf` leaves it out without asking for it. */

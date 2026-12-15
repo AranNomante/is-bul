@@ -41,9 +41,9 @@ export function validate(v: unknown): string | null {
 /**
  * Stores one file's evaluations in one transaction: a triage, or with `check` a detailed check (job-checker). A check keeps
  * the triage it replaces in `triage_score` and `triage_verdict`, and a triage never replaces a check, so a stale triage file
- * cannot undo one. Returns how many were saved and a line for each one rejected.
+ * cannot undo one. Returns how many were saved, their ids, and a line for each one rejected.
  */
-export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boolean, ts: string): { saved: number; errors: string[] } {
+export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boolean, ts: string): { saved: number; ids: string[]; errors: string[] } {
   const exists = db.prepare('SELECT 1 FROM jobs WHERE id = ?');
   const stored = db.prepare('SELECT kind, score, verdict, triage_score, triage_verdict FROM evaluations WHERE job_id = ?');
   const upsert = db.prepare(`INSERT INTO evaluations
@@ -55,7 +55,7 @@ export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boole
       triage_score = excluded.triage_score, triage_verdict = excluded.triage_verdict`);
   const markEvaluated = db.prepare(`UPDATE jobs SET status = 'evaluated' WHERE id = ? AND status = 'new'`);
   const errors: string[] = [];
-  let saved = 0;
+  const ids: string[] = [];
   db.exec('BEGIN');
   try {
     items.forEach((item, i) => {
@@ -99,12 +99,12 @@ export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boole
         triage.verdict,
       );
       markEvaluated.run(e.id);
-      saved++;
+      ids.push(e.id);
     });
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
   }
-  return { saved, errors };
+  return { saved: ids.length, ids, errors };
 }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT, twinLookup } from './db.ts';
@@ -9,10 +9,12 @@ import { getStatus } from './http.ts';
 import { appliedPostings } from './inbox.ts';
 import { checkMail, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
-import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, markdownToPdf, parseCheck, pdfPages } from './pdf.ts';
+import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, markdownToPdf, parseCheck, pdfPages, sourceCvPath } from './pdf.ts';
+import { type ListRow, listTable, ORDER } from './list.ts';
 import { renderDashboard, reportData, STATUSES } from './report.ts';
-import { applySheet, type SheetJob } from './sheet.ts';
+import { applySheet, type SheetJob, sheetFiles } from './sheet.ts';
 import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
+import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, OWNER_LINK_SOURCES } from './sources/forms.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { parseWebResults } from './sources/websearch.ts';
@@ -34,16 +36,21 @@ const USAGE = `is-bul (run from the repository root)
       A description over --chars loses its boilerplate lines first, then keeps its opening and the later lines that name
       requirements, location or pay; "[...]" marks a gap. --batches N writes up to N files of --limit postings each, to
       --out with {n} for the batch number (data/tmp/batch-{n}.json), and no file for an empty batch.
-  node src/cli.ts show <id|url> [<id|url>...] [--out <file>]
+  node src/cli.ts show <id|url> [<id|url>...] [--out <file>] [--alive] [--fit [--from out/general]]
       Postings with their evaluation and flags, as JSON. For several, --out names the files with {id} for the posting id,
-      ":" written as "_" (data/tmp/apply-{id}.json).
+      ":" written as "_" (data/tmp/apply-{id}.json). --alive then runs alive on them, in the same call. --fit adds cvFit:
+      which of config.json's keywords the posting names are on the general CV (out/general/cv.md, or --from's) and which
+      are not, the keyword match an ATS makes.
       With --out, pending and show write the JSON to files and print one line each.
-  node src/cli.ts save-evals <file.json> [<file.json>...] [--check]
+  node src/cli.ts save-evals <file.json> [<file.json>...] [--check] [--out <file>]
       Store evaluations: each file a JSON array, or one object. --check marks detailed checks (job-checker): a check
       replaces a triage and keeps the triage's score and verdict beside it; a triage never replaces a check.
-  node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--json]
-      Evaluated postings, newest first and best score first among equal ages, with each posting's age in days
-      (since first published, or first seen when the source gives no date); --days counts back from the evaluation date.
+      --out then writes the saved postings as show --out does, with the new evaluation.
+  node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--sort newest|score] [--table|--json]
+      Evaluated postings, newest first and best score first among equal ages (--sort score: best score first, then
+      freshest, then remote before on-site; without --sort, config.json's application.listSort), with each posting's age in days (since first published, or first seen when
+      the source gives no date); --days counts back from the evaluation date. --table prints a numbered Markdown table,
+      postings over 30 days old marked.
   node src/cli.ts status <id> [<id>...] <status> [--note "..."]
       Track applications. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped|closed.
       The first time a posting is marked applied, the date is kept for outcome --silent.
@@ -78,16 +85,26 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts upskill [--min-score 45] [--limit 30]
       Requirements marked missing in saved evaluations, read-only: postings at or above --min-score (good fit) where each
       is missing, how many of those require it, and all postings where it is missing; most good-fit postings first.
-  node src/cli.ts form <id> [--out <file>]
-      The application form's questions as JSON (Greenhouse only; other sources have no public form API).
-  node src/cli.ts pdf <id|folder> [<id|folder>...]
+  node src/cli.ts form <id> [<id>...] [--out <file>] [--url <form url>]
+      The application form's questions as JSON: Greenhouse from its Job Board API, Lever from the posting's apply page,
+      Recruitee from its careers API; --url names the form a posting's apply link led to (one posting only). For several,
+      --out names the files with {id}. Himalayas, LinkedIn and freehire postings print "Owner link": their apply needs a
+      sign-in, so the owner pastes the real link (then --url). Other forms print "No form API" with the URL to read in the browser.
+  node src/cli.ts use-general <id> [<id>...] [--from out/general] [--force]
+      Copies the general CV's cv.md (from /cv) into each posting's out/<id>/ folder, for an application without a
+      tailored CV; an existing cv.md is kept unless --force.
+  node src/cli.ts cv-text [--out data/tmp/cv.txt]
+      The CV PDF named on profile/profile.md's "Source CV:" line, as text (pdftotext -layout), for cv-tailor.
+  node src/cli.ts pdf <id|folder> [<id|folder>...] [--sheet]
       cv.md and cover-letter.md of out/<id>/ (or the folder) to <Name>-CV.pdf and <Name>-Cover-Letter.pdf,
       contact details filled from config.json, leftover brackets and TODOs and a CV over two pages flagged;
       email.md, if there, to email.txt with the same contact details; prints where to apply and what to send.
       Needs pandoc and Chrome or Edge; with pdftotext it also reads the CV PDF back and reports what an ATS would lose.
-  node src/cli.ts sheet <id|folder> [<id|folder>...]
+      --sheet then runs sheet --save on them, in the same call.
+  node src/cli.ts sheet <id|folder> [<id|folder>...] [--save]
       What to send and where, read-only: the posting and form URLs, the folder's files as Markdown links (to upload, edit
-      and read), missing PDFs, email.txt, form.md and the "check before sending" part of notes.md.`;
+      and read), missing PDFs, email.txt, form.md and the "check before sending" part of notes.md. --save writes it to
+      sheet.md in the folder instead and prints a few lines: where, what to upload, the email, the owner's answers.`;
 
 function fail(message: string): never {
   console.error(message);
@@ -115,15 +132,24 @@ const { values: opts, positionals: args } = parseArgs({
     json: { type: 'boolean' },
     note: { type: 'string' },
     flagged: { type: 'boolean' },
+    fit: { type: 'boolean' },
     silent: { type: 'boolean' },
     'set-status': { type: 'boolean' },
     'min-score': { type: 'string' },
+    from: { type: 'string' },
+    alive: { type: 'boolean' },
+    sort: { type: 'string' },
+    table: { type: 'boolean' },
+    url: { type: 'string' },
+    sheet: { type: 'boolean' },
+    save: { type: 'boolean' },
   },
 });
 for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
   const v = opts[name];
   if (v !== undefined && !allowed.includes(v)) fail(`--${name} must be one of ${allowed.join('|')}`);
 }
+if (opts.sort !== undefined && !Object.hasOwn(ORDER, opts.sort)) fail(`--sort must be one of ${Object.keys(ORDER).join('|')}`);
 
 const db = openDb();
 const now = () => new Date().toISOString();
@@ -407,8 +433,16 @@ function pending(): void {
 /** The posting id as a file or folder name: Windows paths cannot hold `:`. */
 const fileId = (id: string): string => id.replaceAll(':', '_');
 
+/** `show --fit`: the general CV's text and the owner's keywords, read once for all postings; null without a general CV. */
+function generalCv(): { rel: string; text: string; keywords: string[] } | null {
+  const file = join(resolve(opts.from ?? join(ROOT, 'out', 'general')), 'cv.md');
+  if (!existsSync(file)) return null;
+  return { rel: relative(ROOT, file).replaceAll('\\', '/'), text: readFileSync(file, 'utf8'), keywords: readConfig().keywords ?? [] };
+}
+
 function show(refs: string[]): void {
   if (refs.length > 1 && !opts.out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-{id}.json');
+  const cv = opts.fit ? generalCv() : null;
   for (const ref of refs) {
     const job = db.prepare('SELECT * FROM jobs WHERE id = ? OR url = ?').get(ref, ref);
     if (!job) {
@@ -419,14 +453,28 @@ function show(refs: string[]): void {
     }
     const evaluation = db.prepare('SELECT * FROM evaluations WHERE job_id = ?').get(String(job.id));
     if (evaluation) evaluation.requirements = JSON.parse(String(evaluation.requirements));
-    const note = `${job.company} - ${job.title}${job.flags ? ` (FLAGGED: ${job.flags})` : ''}`;
-    emit({ ...job, evaluation: evaluation ?? null }, refs.length > 1 ? `${job.id} ${note}` : note, opts.out?.replaceAll('{id}', fileId(String(job.id))));
+    let note = `${job.company} - ${job.title}${job.flags ? ` (FLAGGED: ${job.flags})` : ''}`;
+    let cvFit: { cv: string; found: string[]; missing: string[] } | null | undefined;
+    if (opts.fit) {
+      cvFit = cv && { cv: cv.rel, ...keywordFit(String(job.description), cv.text, cv.keywords) };
+      const n = cvFit ? cvFit.found.length + cvFit.missing.length : 0;
+      note += !cvFit
+        ? '; no general CV (run /cv)'
+        : n
+          ? `; general CV has ${cvFit.found.length}/${n} posting terms${cvFit.missing.length ? `, missing: ${cvFit.missing.join(', ')}` : ''}`
+          : '; general CV: the posting names none of the keywords';
+    }
+    emit({ ...job, evaluation: evaluation ?? null, ...(opts.fit ? { cvFit } : {}) }, refs.length > 1 ? `${job.id} ${note}` : note, opts.out?.replaceAll('{id}', fileId(String(job.id))));
   }
 }
 
-/** Each file in turn (src/evals.ts); a file that cannot be read or parsed is reported and the others are still saved. */
+/**
+ * Each file in turn (src/evals.ts); a file that cannot be read or parsed is reported and the others are still saved. With
+ * --out, the saved postings are then written as `show --out` writes them, so the next agent reads the new evaluation.
+ */
 function saveEvals(files: string[], check: boolean): void {
   const ts = now();
+  const savedIds: string[] = [];
   for (const file of files) {
     let parsed: unknown;
     try {
@@ -436,35 +484,23 @@ function saveEvals(files: string[], check: boolean): void {
       process.exitCode = 1;
       continue;
     }
-    const { saved, errors } = saveEvaluations(db, Array.isArray(parsed) ? parsed : [parsed], check, ts);
+    const { saved, ids, errors } = saveEvaluations(db, Array.isArray(parsed) ? parsed : [parsed], check, ts);
     console.log(`${file}: ${saved} evaluation(s) saved.`);
+    savedIds.push(...ids);
     if (errors.length) {
       console.error(`${file}: ${errors.length} rejected:\n${errors.join('\n')}`);
       process.exitCode = 1;
     }
   }
-}
-
-interface ListRow {
-  id: string;
-  company: string;
-  title: string;
-  url: string;
-  status: string;
-  lane: string;
-  score: number;
-  remote: string;
-  verdict: string;
-  summary: string;
-  /** First published, or first seen here when the source gives no date. */
-  posted: string;
-  /** Days since `posted`. */
-  age_days: number;
+  if (opts.out && savedIds.length) show(savedIds);
 }
 
 function list(): void {
   const since = opts.days ? new Date(Date.now() - int(opts.days, 0) * 86_400_000).toISOString() : '';
-  // Newest posting first, since most hiring happens in a posting's first weeks; equal ages: the higher score first.
+  // Newest posting first by default, since most hiring happens in a posting's first weeks (src/list.ts); the owner may prefer score.
+  const configured = existsSync(join(ROOT, 'config.json')) ? readConfig().application?.listSort : undefined;
+  const sort = opts.sort ?? (configured && Object.hasOwn(ORDER, configured) ? configured : 'newest');
+  const order = ORDER[sort as keyof typeof ORDER];
   const rows = (
     db
       .prepare(`SELECT j.id, j.company, j.title, j.url, j.status, e.lane, e.score, e.remote, e.verdict, e.summary,
@@ -472,7 +508,7 @@ function list(): void {
         FROM jobs j JOIN evaluations e ON e.job_id = j.id
         WHERE (?1 IS NULL OR e.lane = ?1) AND e.score >= ?2 AND (?3 IS NULL OR e.verdict = ?3)
           AND (?4 IS NULL OR j.status = ?4) AND e.evaluated_at >= ?5
-        ORDER BY posted DESC, e.score DESC
+        ORDER BY ${order}
         LIMIT ?6`)
       .all(opts.lane ?? null, int(opts.min, 0), opts.verdict ?? null, opts.status ?? null, since, int(opts.limit, 30)) as unknown as Omit<ListRow, 'age_days'>[]
   ).map((r) => ({ ...r, age_days: Math.max(0, Math.floor((Date.now() - Date.parse(r.posted)) / 86_400_000)) }));
@@ -482,6 +518,10 @@ function list(): void {
   }
   if (!rows.length) {
     console.log('No evaluated postings match.');
+    return;
+  }
+  if (opts.table) {
+    console.log(listTable(rows));
     return;
   }
   for (const r of rows) {
@@ -699,18 +739,92 @@ function outFolder(id: string): string {
   return join(ROOT, 'out', fileId(id));
 }
 
-async function form(id: string): Promise<void> {
-  const job = db.prepare('SELECT id, source, company, title, url FROM jobs WHERE id = ?').get(id) as
-    | { id: string; source: string; company: string; title: string; url: string }
-    | undefined;
-  if (!job) fail(`No posting with id ${id}`);
-  const [, token, jobId] = job.id.split(':');
-  if (job.source !== 'greenhouse' || !token || !jobId) {
-    console.log(`No form API for ${job.source}; read the form in the browser: ${job.url}`);
-    return;
+/** Each posting in turn; one whose form cannot be read is reported and the others are still read. */
+async function form(ids: string[]): Promise<void> {
+  if (ids.length > 1 && !opts.out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-form-{id}.json');
+  if (ids.length > 1 && opts.url) fail('--url names the form of one posting only');
+  for (const id of ids) {
+    const job = db.prepare('SELECT id, source, company, title, url FROM jobs WHERE id = ?').get(id) as
+      | { id: string; source: string; company: string; title: string; url: string }
+      | undefined;
+    if (!job) {
+      if (ids.length === 1) fail(`No posting with id ${id}`);
+      console.error(`No posting with id ${id}`);
+      process.exitCode = 1;
+      continue;
+    }
+    const prefix = ids.length > 1 ? `${job.id}: ` : '';
+    const url = opts.url ?? job.url;
+    const [, token, jobId] = job.id.split(':');
+    const host = formHost(url);
+    if (!opts.url && OWNER_LINK_SOURCES.includes(job.source)) {
+      console.log(`${prefix}Owner link: ${job.source}'s apply needs a sign-in; ask the owner for the application link, or whether it is quick apply: ${job.url}`);
+      continue;
+    }
+    let read: { from: string; formUrl: string; questions: Awaited<ReturnType<typeof fetchGreenhouseQuestions>> };
+    try {
+      if (job.source === 'greenhouse' && token && jobId && !opts.url) {
+        read = { from: 'Greenhouse Job Board API', formUrl: job.url, questions: await fetchGreenhouseQuestions(token, jobId) };
+      } else if (host === 'lever') {
+        read = { from: 'Lever apply page', ...(await fetchLeverQuestions(url)) };
+      } else if (host === 'recruitee') {
+        read = { from: 'Recruitee careers API', ...(await fetchRecruiteeQuestions(url)) };
+      } else {
+        console.log(`${prefix}No form API for ${job.source}; read the form in the browser: ${url}`);
+        continue;
+      }
+    } catch (e) {
+      console.log(`${prefix}form not read (${e instanceof Error ? e.message : e}); read it in the browser: ${url}`);
+      continue;
+    }
+    const { from, formUrl, questions } = read;
+    emit(
+      { id: job.id, company: job.company, title: job.title, url: job.url, formUrl, from, questions },
+      `${prefix}${job.company} - ${job.title}: ${questions.length} questions (${from})`,
+      opts.out?.replaceAll('{id}', fileId(job.id)),
+    );
   }
-  const questions = await fetchGreenhouseQuestions(token, jobId);
-  emit({ id: job.id, company: job.company, title: job.title, url: job.url, from: 'Greenhouse Job Board API', questions }, `${job.company} - ${job.title}: ${questions.length} questions`);
+}
+
+/** `use-general`: an application sent with the general CV (/cv) instead of a tailored one gets a copy of its cv.md. */
+function useGeneral(ids: string[]): void {
+  const from = resolve(opts.from ?? join(ROOT, 'out', 'general'));
+  const source = join(from, 'cv.md');
+  if (!existsSync(source)) fail(`No general CV at ${relative(ROOT, source)}: run /cv first`);
+  for (const id of ids) {
+    if (!db.prepare('SELECT 1 FROM jobs WHERE id = ?').get(id)) {
+      console.error(`No posting with id ${id}`);
+      process.exitCode = 1;
+      continue;
+    }
+    const folder = outFolder(id);
+    const target = join(folder, 'cv.md');
+    if (existsSync(target) && !opts.force) {
+      console.log(`${id}: ${relative(ROOT, target).replaceAll('\\', '/')} already there, kept (--force to replace it)`);
+      continue;
+    }
+    mkdirSync(folder, { recursive: true });
+    copyFileSync(source, target);
+    console.log(`${id}: general CV -> ${relative(ROOT, target).replaceAll('\\', '/')}`);
+  }
+}
+
+/** `cv-text`: the source CV as text for cv-tailor, so a skill needs neither the PDF's path nor a shell's own tools. */
+function cvText(): void {
+  const profile = join(ROOT, 'profile', 'profile.md');
+  if (!existsSync(profile)) fail('profile/profile.md is missing: run /profile');
+  const pdf = sourceCvPath(readFileSync(profile, 'utf8'));
+  if (!pdf) fail('No "Source CV: <file>.pdf" line in profile/profile.md');
+  const pdftotext = findPdftotext();
+  if (!pdftotext) fail('pdftotext not found (it comes with poppler, https://poppler.freedesktop.org)');
+  const out = resolve(opts.out ?? join(ROOT, 'data', 'tmp', 'cv.txt'));
+  mkdirSync(join(out, '..'), { recursive: true });
+  try {
+    writeFileSync(out, extractPdfText(resolve(ROOT, pdf), pdftotext));
+  } catch (e) {
+    fail(`${pdf}: not read: ${e instanceof Error ? e.message : e}`);
+  }
+  console.log(`CV text -> ${relative(ROOT, out).replaceAll('\\', '/')}`);
 }
 
 /** Each posting or folder in turn; one that fails is reported and the others still get their PDFs. */
@@ -785,8 +899,8 @@ function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
   if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) console.log(`After applying: node src/cli.ts status ${job.id} applied`);
 }
 
-/** `sheet <id|folder> [<id|folder>...]`: src/sheet.ts; reads only. */
-function sheet(refs: string[]): void {
+/** `sheet <id|folder> [<id|folder>...]`: src/sheet.ts; reads only, but for `sheet.md` with --save. */
+function sheet(refs: string[], save = !!opts.save): void {
   refs.forEach((ref, i) => {
     if (i) console.log('\n======\n');
     const job = db.prepare('SELECT id, company, title, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as SheetJob | undefined;
@@ -796,7 +910,14 @@ function sheet(refs: string[]): void {
       process.exitCode = 1;
       return;
     }
-    console.log(applySheet(folder, relative(ROOT, folder).replaceAll('\\', '/'), job).join('\n'));
+    const rel = relative(ROOT, folder).replaceAll('\\', '/');
+    if (!save) {
+      console.log(applySheet(folder, rel, job).join('\n'));
+      return;
+    }
+    const { markdown, brief } = sheetFiles(folder, rel, job);
+    writeFileSync(join(folder, 'sheet.md'), markdown);
+    console.log(brief.join('\n'));
   });
 }
 
@@ -811,11 +932,15 @@ switch (command) {
     pending();
     break;
   case 'show':
-    arg(0, 'show <id|url> [<id|url>...] [--out <file>]');
+    arg(0, 'show <id|url> [<id|url>...] [--out <file>] [--alive]');
     show(args);
+    if (opts.alive) {
+      console.log('');
+      await alive(args);
+    }
     break;
   case 'save-evals':
-    arg(0, 'save-evals <file.json> [<file.json>...] [--check]');
+    arg(0, 'save-evals <file.json> [<file.json>...] [--check] [--out <file>]');
     saveEvals(args, !!opts.check);
     break;
   case 'list':
@@ -848,14 +973,26 @@ switch (command) {
     upskill();
     break;
   case 'form':
-    await form(arg(0, 'form <id>'));
+    arg(0, 'form <id> [<id>...] [--out <file>] [--url <form url>]');
+    await form(args);
+    break;
+  case 'use-general':
+    arg(0, 'use-general <id> [<id>...] [--from <folder>] [--force]');
+    useGeneral(args);
+    break;
+  case 'cv-text':
+    cvText();
     break;
   case 'pdf':
-    arg(0, 'pdf <id|folder> [<id|folder>...]');
+    arg(0, 'pdf <id|folder> [<id|folder>...] [--sheet]');
     pdf(args);
+    if (opts.sheet) {
+      console.log('\n======\n');
+      sheet(args, true);
+    }
     break;
   case 'sheet':
-    arg(0, 'sheet <id|folder> [<id|folder>...]');
+    arg(0, 'sheet <id|folder> [<id|folder>...] [--save]');
     sheet(args);
     break;
   default:

@@ -84,6 +84,47 @@ function inOrder(items: string[], haystack: string): { missing: string[]; outOfO
 
 const quoted = (xs: string[]): string => xs.map((x) => `"${x}"`).join(', ');
 
+/** Spellings of one tool that an ATS keyword match should count as the same; hyphens, spaces and dots between parts are handled below. */
+const ALIASES = [['postgres', 'postgresql'], ['kubernetes', 'k8s'], ['golang', 'go']];
+
+/**
+ * The term as a pattern: "full-stack" also matches "fullstack" and "full stack", "fullstack" matches the other two (a one-word
+ * term of 6 letters or more may be split anywhere; shorter ones would match too much), and an alias matches its other spellings.
+ */
+function termPattern(term: string): string {
+  const t = flat(term);
+  const spellings = ALIASES.find((group) => group.includes(t)) ?? [t];
+  const sep = '[-\\s.]?';
+  return spellings
+    .map((x) => {
+      const parts = x.split(/[-\s.]+/);
+      return parts.length === 1 && x.length >= 6 ? [...x].map(escapeRe).join(sep) : parts.map(escapeRe).join(sep);
+    })
+    .join('|');
+}
+
+const hasTerm = (haystack: string, term: string): boolean => words(termPattern(term)).test(haystack);
+/** Exact spelling only: the PDF check looks for a term the PDF text broke apart ("Postgre SQL"), which the loose match would accept. */
+const hasExact = (haystack: string, term: string): boolean => words(escapeRe(flat(term))).test(haystack);
+
+/**
+ * The terms of `keywords` (config.json's profile keywords) that the posting names, split into those the CV text has and those it
+ * lacks: the keyword match an ATS makes, in code. Terms outside `keywords` are not seen.
+ */
+export function keywordFit(posting: string, cv: string, keywords: string[]): { found: string[]; missing: string[] } {
+  const p = flat(posting);
+  const doc = flat(cv);
+  // "full-stack" and "fullstack" on the keyword list are one term.
+  const seen = new Set<string>();
+  const terms = keywords.filter((k) => {
+    const key = flat(k).replace(/[-\s.]/g, '');
+    if (seen.has(key) || !hasTerm(p, k)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { found: terms.filter((k) => hasTerm(doc, k)), missing: terms.filter((k) => !hasTerm(doc, k)) };
+}
+
 /**
  * What an ATS would lose from a CV PDF, read from the text `pdftotext -layout` gives back: the name, the section and role headings
  * and the dates, each of which must appear in the order the Markdown has them; the contact details the CV holds; and the keywords of
@@ -111,12 +152,9 @@ export function parseCheck(markdown: string, extracted: string, options: { conta
     return (field === 'phone' ? digits(extracted).includes(digits(value)) : text.includes(flat(value))) ? [] : [field];
   });
   if (lost.length) problems.push(`contact details missing from the PDF text: ${lost.join(', ')}`);
-  const has = (haystack: string, term: string): boolean => words(escapeRe(flat(term))).test(haystack);
-  const posting = flat(options.posting ?? '');
-  const terms = (options.keywords ?? []).filter((k) => has(posting, k));
+  const { found, missing: absentTerms } = keywordFit(options.posting ?? '', markdown, options.keywords ?? []);
   const doc = flat(markdown);
-  const lostTerms = terms.filter((k) => has(doc, k) && !has(text, k));
-  const absentTerms = terms.filter((k) => !has(doc, k));
+  const lostTerms = found.filter((k) => hasExact(doc, k) && !hasExact(text, k));
   if (lostTerms.length) problems.push(`posting terms on the CV but missing from the PDF text: ${quoted(lostTerms)}`);
   if (absentTerms.length) problems.push(`posting terms not on the CV (a gap, or add them if they are true): ${quoted(absentTerms)}`);
   return problems;
@@ -125,6 +163,11 @@ export function parseCheck(markdown: string, extracted: string, options: { conta
 /** pdftotext (poppler) on PATH, or null. */
 export function findPdftotext(): string | null {
   return findExecutable(['pdftotext.exe', 'pdftotext'], pathDirs());
+}
+
+/** The CV PDF named on profile.md's `Source CV:` line, without the note after it ("(English, 2 pages), read ..."). */
+export function sourceCvPath(profile: string): string | null {
+  return profile.match(/^Source CV:\s*`?(.+?\.pdf)\b/im)?.[1]?.trim() ?? null;
 }
 
 /** The text of a PDF in reading order, as `pdftotext -layout` gives it. */

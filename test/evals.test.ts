@@ -38,7 +38,7 @@ const row = (db: DatabaseSync) =>
 
 test('saveEvaluations stores a triage, and a check keeps the triage it replaces', () => {
   withDb((db) => {
-    assert.deepEqual(saveEvaluations(db, [evaluation(72, 'apply')], false, TS), { saved: 1, errors: [] });
+    assert.deepEqual(saveEvaluations(db, [evaluation(72, 'apply')], false, TS), { saved: 1, ids: ['hn:1'], errors: [] });
     assert.deepEqual({ ...row(db) }, { score: 72, verdict: 'apply', kind: 'triage', triage_score: null, triage_verdict: null });
     assert.equal((db.prepare('SELECT status FROM jobs').get() as { status: string }).status, 'evaluated');
 

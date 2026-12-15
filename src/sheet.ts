@@ -15,6 +15,9 @@ export interface SheetJob {
  * to apply, the files to upload, edit and read as Markdown links (`rel` is the folder's path from the repository root),
  * missing PDFs, email.txt, form.md and the "check before sending" part of notes.md. Reads only; `pdf` makes missing files.
  */
+/** The line naming the form's own page, when /tailor or /apply named it ("Form: <url>", "Form adresi: <url>"). */
+const FORM_URL = /^[^\n]*\bform\b[^\n:]{0,20}:[*_\s]*<?(https?:\/\/[^\s>)*]+)/im;
+
 export function applySheet(folder: string, rel: string, job?: SheetJob): string[] {
   const files = readdirSync(folder).sort();
   const has = (f: string) => files.includes(f);
@@ -22,8 +25,7 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
   const links = (names: string[]) => names.map((f) => `[${f}](${rel}/${f})`).join(', ');
   const lines: string[] = [];
   const form = read('form.md');
-  // The form's own page, when /tailor or /apply named it ("Form: <url>", "Form adresi: <url>").
-  const formUrl = form.match(/^[^\n]*\bform\b[^\n:]{0,20}:[*_\s]*<?(https?:\/\/[^\s>)*]+)/im)?.[1];
+  const formUrl = form.match(FORM_URL)?.[1];
   if (job) lines.push(`${job.company} - ${job.title}`, `Apply at: ${job.url}`);
   if (formUrl && formUrl !== job?.url) lines.push(`Form: ${formUrl}`);
   lines.push(`Folder: [${rel}/](${rel}/)`);
@@ -52,4 +54,38 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
   if (check) lines.push('', '--- notes.md, check before sending', check);
   if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) lines.push('', `After applying: node src/cli.ts status ${job.id} applied`);
   return lines;
+}
+
+/**
+ * The sheet as `sheet.md` in the folder, links relative to it, and a few lines for the session to show instead of the whole
+ * sheet: where to apply, what to upload, the email's address and subject, how many answers the owner decides, a link to the file.
+ */
+export function sheetFiles(folder: string, rel: string, job?: SheetJob): { markdown: string; brief: string[] } {
+  const head = applySheet(folder, rel, job);
+  // Links relative to sheet.md; the Missing line keeps its command, which runs from the repository root.
+  const missing = head.find((l) => l.startsWith('Missing:'));
+  const full = applySheet(folder, '.', job)
+    .filter((l) => !l.startsWith('Folder:'))
+    .map((l) => (l.startsWith('Missing:') && missing ? missing : l.startsWith('--- ') ? `## ${l.slice(4)}` : l));
+  const markdown = `${full.join('\n')}\n`;
+  const brief = head.slice(0, head.indexOf('') === -1 ? head.length : head.indexOf('')).filter((l) => !/^(Folder|To edit|To read):/.test(l));
+  const read = (f: string) => {
+    try {
+      return readFileSync(join(folder, f), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const email = read('email.txt');
+  const to = email.match(/^To:\s*(.+)$/m)?.[1]?.trim();
+  const subject = email.match(/^Subject:\s*(.+)$/m)?.[1]?.trim();
+  if (to) brief.push(`Email: to ${to}${subject ? `, subject "${subject}"` : ''}`);
+  const form = read('form.md');
+  // form.md's first line of text says whether a cover letter is asked and what to upload; a heading or the form's URL line may come before it.
+  const first = form.split('\n').find((l) => l.trim() && !/^\s*#/.test(l) && !FORM_URL.test(l))?.trim();
+  if (first) brief.push(`What to send: ${first}`);
+  const decides = form.match(/OWNER DECIDES/g)?.length ?? 0;
+  if (decides) brief.push(`Owner decides: ${decides} answer${decides === 1 ? '' : 's'} in form.md`);
+  brief.push(`Sheet: [sheet.md](${rel}/sheet.md)`);
+  return { markdown, brief };
 }

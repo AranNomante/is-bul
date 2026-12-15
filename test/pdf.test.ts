@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fillContact, leftovers, parseCheck, pdfName, pdfPages } from '../src/pdf.ts';
+import { fillContact, keywordFit, leftovers, parseCheck, pdfName, pdfPages, sourceCvPath } from '../src/pdf.ts';
 
 test('fillContact fills the placeholders it has values for and takes out the rest with their separators', () => {
   const md = 'City, Turkey · [email] · [phone] · [LinkedIn] · [GitHub] · [website]\n\nMail me at [email].';
@@ -123,4 +123,19 @@ test('parseCheck ignores contact fields the CV does not hold and reads Turkish m
   const tr = '# Çağrı Işık\n\n## Deneyim\n\nAcme · Ağu 2020 – Günümüz\n';
   assert.deepEqual(parseCheck(tr, 'ÇAĞRI IŞIK\nDENEYIM\nAcme · Ağu 2020 – Günümüz', { contact: { email: 'a@b.c' } }), []);
   assert.deepEqual(parseCheck(tr, 'Çağrı Işık\nDeneyim\nAcme · 2020', {}), ['dates missing from the PDF text: "Ağu 2020"']);
+});
+
+test('sourceCvPath takes the PDF path from the Source CV line, without the note after it', () => {
+  assert.equal(sourceCvPath('# Ada\n\nSource CV: C:\\Docs\\My CV\\ada-cv.pdf (English, 2 pages), read 2026-12-07.\n'), 'C:\\Docs\\My CV\\ada-cv.pdf');
+  assert.equal(sourceCvPath('Source CV: `profile/ada.PDF`\n'), 'profile/ada.PDF');
+  assert.equal(sourceCvPath('No such line'), null);
+});
+
+test('keywordFit splits the posting terms of the keyword list into those the CV has and lacks, across spellings', () => {
+  const posting = 'Full stack role: Node, Postgres, Kafka and k8s. Rust is a plus.';
+  const cv = '# Ada\nFull-Stack engineer. Node.js, PostgreSQL, Kubernetes.';
+  assert.deepEqual(keywordFit(posting, cv, ['fullstack', 'node', 'postgres', 'kubernetes', 'kafka', 'python']), {
+    found: ['fullstack', 'node', 'postgres', 'kubernetes'],
+    missing: ['kafka'],
+  });
 });

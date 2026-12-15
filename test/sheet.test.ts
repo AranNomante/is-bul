@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applySheet } from '../src/sheet.ts';
+import { applySheet, sheetFiles } from '../src/sheet.ts';
 
 function withFolder(name: string, files: Record<string, string>, run: (folder: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'isbul-sheet-'));
@@ -60,5 +60,44 @@ test('applySheet reads the Turkish heading, shows email.txt, and says when there
     assert.match(text, /--- email\.txt, to send from your own mail\nTo: ik@acme\.example\nSubject: Başvuru/);
     assert.match(text, /--- notes\.md, check before sending\n- Tarihleri doğrula\.$/);
     assert.doesNotMatch(text, /Missing|After applying/);
+  });
+});
+
+test('sheetFiles writes the sheet with links relative to the folder and keeps a few lines for the session', () => {
+  const files = {
+    'cv.md': '# Ada',
+    'Ada-Lovelace-CV.pdf': '%PDF',
+    'cover-letter.md': 'Dear Acme',
+    'email.md': 'To: hr@acme.example',
+    'email.txt': 'To: hr@acme.example\nSubject: Application: Backend Engineer\nAttach: Ada-Lovelace-CV.pdf\n\nHello',
+    'form.md': '# Form: Acme\nForm: https://jobs.ashbyhq.com/acme/1/application\n\nUpload the CV at https://jobs.ashbyhq.com/acme/1/application.\n1. Notice period: OWNER DECIDES\n2. Start date: OWNER DECIDES',
+    'notes.md': '## Check before sending\n- Confirm the dates.',
+  };
+  withFolder('ashby_acme_1', files, (folder) => {
+    const { markdown, brief } = sheetFiles(folder, 'out/ashby_acme_1', job);
+    assert.match(markdown, /^Acme - Backend Engineer\n/);
+    assert.doesNotMatch(markdown, /Folder:/);
+    assert.match(markdown, /Missing: the cover letter PDF; make them with node src\/cli\.ts pdf ashby:acme:1/);
+    assert.match(markdown, /Upload: \[Ada-Lovelace-CV\.pdf\]\(\.\/Ada-Lovelace-CV\.pdf\)/);
+    assert.match(markdown, /## email\.txt, to send from your own mail\nTo: hr@acme\.example/);
+    assert.match(markdown, /## notes\.md, check before sending\n- Confirm the dates\./);
+    assert.deepEqual(brief, [
+      'Acme - Backend Engineer',
+      'Apply at: https://jobs.ashbyhq.com/acme/1',
+      'Form: https://jobs.ashbyhq.com/acme/1/application',
+      'Upload: [Ada-Lovelace-CV.pdf](out/ashby_acme_1/Ada-Lovelace-CV.pdf)',
+      'Missing: the cover letter PDF; make them with node src/cli.ts pdf ashby:acme:1',
+      'Email: to hr@acme.example, subject "Application: Backend Engineer"',
+      'What to send: Upload the CV at https://jobs.ashbyhq.com/acme/1/application.',
+      'Owner decides: 2 answers in form.md',
+      'Sheet: [sheet.md](out/ashby_acme_1/sheet.md)',
+    ]);
+  });
+});
+
+test('sheetFiles keeps the pdf command of a folder that is no stored posting runnable from the repository root', () => {
+  withFolder('general', { 'cv.md': '# Ada' }, (folder) => {
+    const { markdown } = sheetFiles(folder, 'out/general');
+    assert.match(markdown, /Missing: the CV PDF; make them with node src\/cli\.ts pdf out\/general/);
   });
 });
