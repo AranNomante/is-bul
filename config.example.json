@@ -161,7 +161,8 @@
   ],
   "blockedCountries": [],
   "application": {
-    "skipVideoForms": false
+    "skipVideoForms": false,
+    "listSort": "newest"
   },
   "contact": {
     "name": "Your Name",

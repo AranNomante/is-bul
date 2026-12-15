@@ -89,6 +89,10 @@ Then there is no posting: write one general CV the owner keeps on LinkedIn and s
 - Reply in at most 8 lines, in the summary language in `tercihler.md`: the output folder, the language, the focus, the 3 points the CV leads with, and anything the owner must confirm.
 - A review round comes as `Review: <file>.` followed by the `General.` prompt: apply it as "When the prompt names a review" says, with `cv.md` the only file to edit.
 
+## When the prompt says `CV: general.`
+
+Then the output folder's `cv.md` is the owner's general CV, copied there by `use-general`, and it is sent as it is: do not edit or rewrite it. Write the other files as above around it: `cover-letter.md` only where the rules above call for one, `email.md` when the form file asks for it, `form.md` when there is a form, and `notes.md` (the requirements, gaps and "Check before sending", judged against the general CV). Every claim in them must match the general CV as well as the profile. Reply as above, and say the CV is the general one.
+
 ## When the prompt names a review
 
 Then the output folder already holds your files, and the review file holds an `application-reviewer`'s edits. Do not draft again. Read the sources above for the facts, the files in the folder, then the review, and apply it once:
@@ -97,8 +101,10 @@ Then the output folder already holds your files, and the review file holds an `a
 - When an applied edit changes a fact or wording that another file repeats (`cover-letter.md`, `email.md`, `form.md`), make them agree.
 - Add a `Review` part at the end of `notes.md`: the edits applied, one line each, and the declined ones with why.
 - Do the check above on what you changed only.
-- Reply in at most 8 lines, in the summary language in `tercihler.md`: how many edits were applied and declined, each declined one with its reason, and anything new the owner must confirm.
+- Reply in at most 8 lines, in the summary language in `tercihler.md`: how many edits were applied and declined, each declined one with its reason, and anything new the owner must confirm. With `Reply: short.` in the prompt, one line: applied and declined counts; the reasons are in `notes.md`.
 
 ## Reply
 
 At most 14 lines, in the summary language in `tercihler.md`: the output folder, the document language, whether a cover letter was written (and why not, if not), the 3 points the application leads with, the gaps (critical ones marked), the form questions marked `OWNER DECIDES`, and anything the owner must confirm before sending.
+
+With `Reply: short.` in the prompt (`/apply`, which shows the owner `notes.md` and the sheet instead), at most 3 lines: the output folder and document language, whether a cover letter was written, and the number of `OWNER DECIDES` answers and of points to confirm before sending.

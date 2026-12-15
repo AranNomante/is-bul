@@ -23,7 +23,7 @@ Each skill's `SKILL.md` holds its procedure, `docs/architecture.md` describes ev
 - `src/sources/`: one adapter per source, each returning `RawJob[]` (`src/types.ts`); `src/sources/index.ts` lists them with their minimum fetch interval.
 - `src/filter.ts`: the cheap pre-filter. Nothing reaches a model without passing it, and `fetch` deletes stored postings it now drops that the owner has not acted on. `src/guard.ts`: the integrity check before it (invisible characters, lines addressed to an AI); flagged postings wait for the owner's yes.
 - `src/db.ts`: SQLite through `node:sqlite`, in `data/isbul.db`: `jobs`, `evaluations`, `fetch_log`, `events`. An older database gets new columns with no row changed. `src/evals.ts`: evaluation checks and saving.
-- `src/cli.ts`: the commands; the other modules are named for what they serve (`pdf`, `sheet`, `report`, `upskill`, `inbox`, `mail`, `html`, `outcome`, `text`).
+- `src/cli.ts`: the commands; the other modules are named for what they serve (`pdf`, `sheet`, `list`, `report`, `upskill`, `inbox`, `mail`, `html`, `outcome`, `text`).
 - `config.json` (gitignored; shape in `config.example.json` and `src/types.ts`): everything about the candidate the code needs. Its `contact` is read only by `pdf`, `outcome --silent` and `/fill`, and never passed to a subagent.
 - `docs/evaluation.md`: the evaluation shape and scoring rubric. `docs/architecture.md`: the commands and modules in full. `docs/sources.md`: each source's rules. `docs/models.md`: which model does what, and why.
 - `.claude/agents/`, `.claude/skills/`: the LLM side.
