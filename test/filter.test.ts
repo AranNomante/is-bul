@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepLocation, laneHint, needsOtherLanguage, prefilter } from '../src/filter.ts';
+import { keepLocation, laneHint, needsOtherLanguage, prefilter, screen } from '../src/filter.ts';
 import { readFileSync } from 'node:fs';
 import type { Config, RawJob } from '../src/types.ts';
 
@@ -133,4 +133,15 @@ test('prefilter drops easy-lane work in another language but keeps other lanes',
   assert.equal(prefilter(job('Customer Support Representative (Italian Desk)'), config), null);
   assert.equal(prefilter(job('Turkish Language Specialist – AI Trainer'), config)?.lane, 'easy');
   assert.equal(prefilter(job('Senior Backend Engineer (German speaking)'), config)?.lane, 'core');
+});
+
+test('screen names why a posting is left out', () => {
+  const job = (over: Partial<RawJob>): RawJob => ({
+    source: 'greenhouse', externalId: '1', company: 'Acme', title: 'Backend Engineer', location: 'Remote - EMEA', remote: null,
+    url: 'https://example.com', description: '', salary: null, postedAt: null, ...over,
+  });
+  assert.equal('lane' in screen(job({}), config), true);
+  assert.deepEqual(screen(job({ location: 'San Francisco, CA' }), config), { skip: 'location' });
+  assert.deepEqual(screen(job({ title: 'Office Coordinator' }), config), { skip: 'title' });
+  assert.deepEqual(screen(job({ postedAt: '2000-01-01T00:00:00.000Z' }), config), { skip: 'stale' });
 });

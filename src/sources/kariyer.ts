@@ -8,14 +8,18 @@ import type { Config, Lane, RawJob } from '../types.ts';
 const BASE = 'https://www.kariyer.net';
 
 /**
- * Public search pages (no login) from config.json's `kariyerSearches`, one page each, at most MAX_SEARCHES.
+ * Public search pages (no login) from config.json's `kariyerSearches`, at most MAX_SEARCHES, each read page by page
+ * (`cp=<n>`) until a page adds no new card or comes back shorter than the first, at most MAX_PAGES.
  * robots.txt allows /is-ilanlari and ?kw=; it disallows /filtre, ?ckw and ?v=.
- * Detail pages: at most MAX_DETAILS per run, only for cards that pass the location and lane filter.
- * The site's bot check (PerimeterX) answered 403 with a captcha after ~95 requests in an hour (2026-12-07),
- * so a run stays at 6 list pages plus 15 details.
+ * Detail pages: only for cards that pass the location and lane filter.
+ * The site's bot check (PerimeterX) answered 403 with a captcha after ~95 requests in an hour (2026-12-07), so a run
+ * sends at most REQUEST_BUDGET requests (owner decision 2026-12-15): list pages first, at most MAX_LIST_PAGES of them,
+ * then details with the rest.
  */
-const MAX_SEARCHES = 6;
-const MAX_DETAILS = 15;
+const MAX_SEARCHES = 12;
+const MAX_PAGES = 5;
+const REQUEST_BUDGET = 70;
+const MAX_LIST_PAGES = 40;
 const DISALLOWED = /\/filtre|[?&](ckw|v)=/;
 const PAUSE_MS = 3000;
 const LANE_ORDER: Lane[] = ['core', 'diploma', 'easy'];
@@ -74,6 +78,11 @@ export function parseKariyerDetail(html: string): { description: string; postedA
   };
 }
 
+/** A search path for page `page` (1-based); page 1 is the path as given. */
+export function pageUrl(path: string, page: number): string {
+  return page === 1 ? path : `${path}${path.includes('?') ? '&' : '?'}cp=${page}`;
+}
+
 const UNIT_MS: Record<string, number> = { dakika: 60_000, saat: 3_600_000, gün: 86_400_000, hafta: 604_800_000, ay: 2_592_000_000 };
 
 /** "3 gün" (3 days ago) as an ISO time; null when the text is not a relative age. */
@@ -104,9 +113,29 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
   const bad = searches.find((p) => !p.startsWith('/is-ilanlari') || DISALLOWED.test(p));
   if (bad) throw new Error(`kariyer.net: search path "${bad}" is outside what robots.txt allows`);
   const cards = new Map<string, KariyerCard>();
-  for (const [i, path] of searches.entries()) {
-    if (i) await sleep(PAUSE_MS);
-    for (const c of parseKariyerList(await getText(BASE + path))) if (!cards.has(c.id)) cards.set(c.id, c);
+  let requests = 0;
+  let refused = false;
+  lists: for (const path of searches) {
+    let firstPage = 0;
+    for (let page = 1; page <= MAX_PAGES && requests < MAX_LIST_PAGES; page++) {
+      if (requests) await sleep(PAUSE_MS);
+      requests++;
+      let list: KariyerCard[];
+      try {
+        list = parseKariyerList(await getText(BASE + pageUrl(path, page)));
+      } catch (e) {
+        if (!cards.size) throw e;
+        // Usually the bot check: no more requests this run, the cards so far are kept.
+        console.warn(`kariyer: ${path} page ${page} failed (${(e as Error).message}); no more requests this run`);
+        refused = true;
+        break lists;
+      }
+      const before = cards.size;
+      for (const c of list) if (!cards.has(c.id)) cards.set(c.id, c);
+      if (page === 1) firstPage = list.length;
+      // No new card means the last page was passed (or the site ignored the page number); a short page is the last.
+      if (cards.size === before || list.length < firstPage) break;
+    }
   }
   if (!cards.size) throw new Error('kariyer.net: no job cards on any search page (layout changed, or blocked)');
 
@@ -126,7 +155,7 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
   const wanted = jobs
     .filter((j) => keepLocation(j.location, j.remote) && !onsiteElsewhere(j, config.onsiteCities) && laneHint(j.title, config) && stub(j) !== false)
     .sort((a, b) => rank(a) - rank(b))
-    .slice(0, MAX_DETAILS);
+    .slice(0, refused ? 0 : REQUEST_BUDGET - requests);
   for (const job of wanted) {
     await sleep(PAUSE_MS);
     const card = cards.get(job.externalId) as KariyerCard;

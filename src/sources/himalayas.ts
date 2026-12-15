@@ -1,3 +1,4 @@
+import { isStale } from '../filter.ts';
 import { getJson } from '../http.ts';
 import { htmlToText } from '../text.ts';
 import type { Config, RawJob } from '../types.ts';
@@ -19,10 +20,12 @@ interface HimalayasJob {
   pubDate?: number;
 }
 
-// Searches from config.json's `himalayasQueries`, at most MAX_QUERIES (the terms allow light, keyless use).
-// The board has over 100,000 postings, so it is searched rather than read whole.
-const MAX_QUERIES = 6;
-const PAGES = 3;
+// Searches from config.json's `himalayasQueries`, at most MAX_QUERIES, newest first, read page by page until a page is
+// short or holds only postings past the pre-filter's age limit, at most MAX_PAGES (keyless calls share one public
+// allowance; search results are cached for up to an hour). The board has over 100,000 postings, so it is searched
+// rather than read whole.
+const MAX_QUERIES = 12;
+const MAX_PAGES = 5;
 const PAGE_SIZE = 20;
 
 /** Some postings list every country they accept; naming them all would only fill the triage prompt. */
@@ -37,13 +40,15 @@ function location(countries: string[]): string {
 export async function fetchHimalayas(config: Config): Promise<RawJob[]> {
   const jobs = new Map<string, HimalayasJob>();
   for (const q of config.himalayasQueries.slice(0, MAX_QUERIES)) {
-    for (let page = 1; page <= PAGES; page++) {
+    for (let page = 1; page <= MAX_PAGES; page++) {
       // country=TR keeps postings open to Turkey, worldwide ones included.
       const data = await getJson<{ jobs: HimalayasJob[] }>(
         `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=TR&sort=recent&page=${page}`,
       );
       for (const j of data.jobs) jobs.set(j.guid, j);
       if (data.jobs.length < PAGE_SIZE) break;
+      // Sorted newest first: once a whole page is too old, the next ones are too.
+      if (data.jobs.every((j) => isStale(j.pubDate ? new Date(j.pubDate * 1000).toISOString() : null))) break;
     }
   }
   return [...jobs.values()].map((j) => ({

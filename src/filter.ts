@@ -177,18 +177,27 @@ export function dropReason(
   return null;
 }
 
+type FilterConfig = Pick<Config, 'keywords' | 'languages' | 'lanes' | 'excludeTitles' | 'blockedCompanies' | 'blockedCountries' | 'onsiteCities'>;
+
+/** Why the pre-filter leaves a posting out: a `dropReason`, a place out of reach, no lane for the title, or another language. */
+export type SkipReason = NonNullable<ReturnType<typeof dropReason>> | 'location' | 'title' | 'language';
+
 /**
  * Cheap filter before any model sees a posting: not too old, no blocked company, AI interview or blocked country,
  * a reachable location and a lane. Easy-lane work that names a language the candidate does not speak is out of reach.
+ * Gives the lane and relevance of a kept posting, or why it is left out.
  */
-export function prefilter(
-  job: RawJob,
-  config: Pick<Config, 'keywords' | 'languages' | 'lanes' | 'excludeTitles' | 'blockedCompanies' | 'blockedCountries' | 'onsiteCities'>,
-  now = Date.now(),
-): { lane: Lane; relevance: number } | null {
-  if (dropReason(job, config, now)) return null;
-  if (!keepLocation(job.location, job.remote)) return null;
+export function screen(job: RawJob, config: FilterConfig, now = Date.now()): { lane: Lane; relevance: number } | { skip: SkipReason } {
+  const drop = dropReason(job, config, now);
+  if (drop) return { skip: drop };
+  if (!keepLocation(job.location, job.remote)) return { skip: 'location' };
   const lane = laneHint(job.title, config, job.source === 'hn' ? job.description.slice(0, 600) : '');
-  if (!lane || (lane === 'easy' && needsOtherLanguage(job.title, config.languages))) return null;
+  if (!lane) return { skip: 'title' };
+  if (lane === 'easy' && needsOtherLanguage(job.title, config.languages)) return { skip: 'language' };
   return { lane, relevance: relevance(job.title, job.description, config.keywords) };
+}
+
+export function prefilter(job: RawJob, config: FilterConfig, now = Date.now()): { lane: Lane; relevance: number } | null {
+  const r = screen(job, config, now);
+  return 'skip' in r ? null : r;
 }

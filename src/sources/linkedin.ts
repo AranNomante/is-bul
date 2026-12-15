@@ -9,12 +9,13 @@ const BASE = 'https://www.linkedin.com';
 /**
  * LinkedIn's guest job search (no login): `seeMoreJobPostings` returns up to 10 cards a page, `jobPosting/<id>` one
  * posting's page with its description. Both answer 429 often; `request` retries with backoff (owner decision
- * 2026-12-11). A run reads at most MAX_SEARCHES searches of PAGES pages and MAX_DETAILS detail pages, 3 s apart, and
- * stops at the first request that still fails. LinkedIn's terms ban automated access: personal, low-volume use only.
+ * 2026-12-11). A run reads at most MAX_SEARCHES searches, each until a page comes back short (at most MAX_PAGES), and
+ * at most MAX_DETAILS detail pages, 3 s apart (owner decision 2026-12-15), and stops at the first request that still
+ * fails. LinkedIn's terms ban automated access: personal use only.
  */
-const MAX_SEARCHES = 6;
-const PAGES = 2;
-const MAX_DETAILS = 15;
+const MAX_SEARCHES = 12;
+const MAX_PAGES = 10;
+const MAX_DETAILS = 60;
 const PAUSE_MS = 3000;
 /** Posted in the last week. */
 const POSTED_WITHIN = 'r604800';
@@ -91,7 +92,7 @@ export async function fetchLinkedin(config: Config): Promise<RawJob[]> {
   let first = true;
   let refused = false;
   search: for (const s of (config.linkedinSearches ?? []).slice(0, MAX_SEARCHES)) {
-    for (let page = 0; page < PAGES; page++) {
+    for (let page = 0; page < MAX_PAGES; page++) {
       if (!first) await sleep(PAUSE_MS);
       first = false;
       let cards: LinkedinCard[];

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ageToIso, parseKariyerDetail, parseKariyerList } from '../src/sources/kariyer.ts';
+import { ageToIso, pageUrl, parseKariyerDetail, parseKariyerList } from '../src/sources/kariyer.ts';
 
 const fixture = (name: string): string => readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
 
@@ -48,4 +48,10 @@ test('ageToIso turns relative ages into times', () => {
   assert.equal(ageToIso('3 gün', now), '2026-12-04T12:00:00.000Z');
   assert.equal(ageToIso('10 saat', now), '2026-12-07T02:00:00.000Z');
   assert.equal(ageToIso('Bugün', now), null);
+});
+
+test('pageUrl adds the page number after page 1', () => {
+  assert.equal(pageUrl('/is-ilanlari?kw=backend', 1), '/is-ilanlari?kw=backend');
+  assert.equal(pageUrl('/is-ilanlari?kw=backend', 3), '/is-ilanlari?kw=backend&cp=3');
+  assert.equal(pageUrl('/is-ilanlari/remote', 2), '/is-ilanlari/remote?cp=2');
 });
