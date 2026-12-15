@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { toRawJob } from '../src/sources/freehire.ts';
+import { morePages, toRawJob } from '../src/sources/freehire.ts';
 import { aliveRequest, judgeAlive } from '../src/sources/alive.ts';
 
 test('a freehire posting in Turkey keeps its city and falls back to the freehire page', () => {
@@ -44,4 +44,12 @@ test('alive reads freehire closed_at', () => {
   assert.equal(aliveRequest(job)?.url, 'https://freehire.me/api/v1/jobs/backend-engineer-acme-ab12cd34');
   assert.equal(judgeAlive(job, 200, '{"data":{"closed_at":"2026-12-01T00:00:00Z"}}').state, 'closed');
   assert.equal(judgeAlive(job, 200, '{"data":{"closed_at":null}}').state, 'open');
+});
+
+test('freehire reads another page only after a full one that meta.total goes past', () => {
+  assert.equal(morePages(100, 0, 250), true);
+  assert.equal(morePages(100, 1, 250), true);
+  assert.equal(morePages(50, 2, 250), false);
+  assert.equal(morePages(100, 1, 200), false);
+  assert.equal(morePages(100, 0), true);
 });

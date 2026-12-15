@@ -3,7 +3,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT, twinLookup } from './db.ts';
 import { LANES, saveEvaluations, VERDICTS } from './evals.ts';
-import { dropReason, prefilter } from './filter.ts';
+import { dropReason, screen, type SkipReason } from './filter.ts';
 import { guard } from './guard.ts';
 import { getStatus } from './http.ts';
 import { appliedPostings } from './inbox.ts';
@@ -268,12 +268,16 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
   let fresh = 0;
   let duplicates = 0;
   let filled = 0;
+  const skipped: Partial<Record<SkipReason, number>> = {};
   transaction(() => {
     for (const raw of jobs) {
       // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
       const { job, flags } = guard(raw);
-      const pf = prefilter(job, config);
-      if (!pf) continue;
+      const pf = screen(job, config);
+      if ('skip' in pf) {
+        skipped[pf.skip] = (skipped[pf.skip] ?? 0) + 1;
+        continue;
+      }
       kept++;
       const id = `${job.source}:${job.externalId}`;
       const old = stored.get(id) as { description: string; status: string } | undefined;
@@ -320,8 +324,13 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
     }
     logRun.run(sourceKey, ts);
   });
+  // Why the rest were left out, most first: a place out of reach, a title in no lane, too old and so on.
+  const why = Object.entries(skipped)
+    .sort((a, b) => b[1] - a[1])
+    .map(([reason, n]) => `${n} ${reason}`)
+    .join(', ');
   console.log(
-    `${sourceKey}: ${jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}`,
+    `${sourceKey}: ${jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}${why ? ` (left out: ${why})` : ''}`,
   );
   return fresh;
 }
