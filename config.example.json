@@ -165,6 +165,8 @@
     { "name": "Lemon.io", "reason": "Talent marketplace: multi-step vetting, then you wait to be matched with a client" }
   ],
   "blockedCountries": [],
+  "skipForeignPermits": false,
+  "skipAiInterviews": true,
   "application": {
     "skipVideoForms": false,
     "listSort": "newest"

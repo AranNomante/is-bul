@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openDb } from '../db.ts';
-import { keepLocation, laneHint } from '../filter.ts';
+import { keepLocation, laneHint, ownCities } from '../filter.ts';
 import { getText } from '../http.ts';
 import { decodeEntities, htmlToText, toIso } from '../text.ts';
 import type { Config, LinkedinSearch, RawJob } from '../types.ts';
@@ -120,7 +120,7 @@ export async function fetchLinkedin(config: Config): Promise<RawJob[]> {
   // Cards carry no description: fetch it for new postings the pre-filter would keep, core lane first.
   const order = ['core', 'diploma', 'easy'];
   const wanted = [...jobs.values()]
-    .filter((j) => !stored.has(`linkedin:${j.externalId}`) && keepLocation(j.location, j.remote) && laneHint(j.title, config))
+    .filter((j) => !stored.has(`linkedin:${j.externalId}`) && keepLocation(j.location, j.remote, ownCities(config)) && laneHint(j.title, config))
     .sort((a, b) => order.indexOf(laneHint(a.title, config) as string) - order.indexOf(laneHint(b.title, config) as string))
     .slice(0, MAX_DETAILS);
   for (const job of wanted) {

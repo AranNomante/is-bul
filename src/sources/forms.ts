@@ -1,4 +1,5 @@
 import { getJson, getText } from '../http.ts';
+import { needsForeignPermit } from '../filter.ts';
 import { decodeEntities, htmlToText } from '../text.ts';
 import type { FormQuestion } from './greenhouse.ts';
 
@@ -50,6 +51,10 @@ const VIDEO =
 
 export const videoQuestion = (questions: FormQuestion[]): FormQuestion | undefined =>
   questions.find((q) => q.type.includes('video') || (q.type.includes('file') && /\bvideo\b/i.test(q.label)) || VIDEO.test(`${q.label}\n${q.description ?? ''}`));
+
+/** A required question that only someone with a permit or residence in another country can answer yes to. */
+export const permitQuestion = (questions: FormQuestion[]): FormQuestion | undefined =>
+  questions.find((q) => q.required && needsForeignPermit(q.label));
 
 // Labels of the fields every form has, which the CV and config.json's contact answer.
 const STANDARD_FIELD =
