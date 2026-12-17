@@ -6,7 +6,7 @@ A local CLI plus Claude Code skills and subagents. LLM work runs through Claude 
 
 ## Usage
 
-The commands are the skills in `.claude/skills/`; each `SKILL.md` holds its procedure. `/apply` runs a whole round. No command ever sends, submits or uploads anything for the owner. `docs/architecture.md` describes every command in full, and `node src/cli.ts` with no arguments prints the CLI's. Checks: `npm test`, `npm run typecheck`.
+The commands are the skills in `.claude/skills/`; each `SKILL.md` holds its procedure. `/apply` runs a whole round. No command ever sends or submits anything for the owner; `/apply` and `/fill` attach the CV to a form the owner picked, and some boards store the file at once. `docs/architecture.md` describes every command in full, and `node src/cli.ts` with no arguments prints the CLI's. Checks: `npm test`, `npm run typecheck`.
 
 ## Layout
 

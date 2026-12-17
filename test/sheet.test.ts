@@ -70,7 +70,7 @@ test('sheetFiles writes the sheet with links relative to the folder and keeps a 
     'cover-letter.md': 'Dear Acme',
     'email.md': 'To: hr@acme.example',
     'email.txt': 'To: hr@acme.example\nSubject: Application: Backend Engineer\nAttach: Ada-Lovelace-CV.pdf\n\nHello',
-    'form.md': '# Form: Acme\nForm: https://jobs.ashbyhq.com/acme/1/application\n\nUpload the CV at https://jobs.ashbyhq.com/acme/1/application.\n\n### Why Acme?\nBecause.\n\n### Street address (required)\n\n### Start date\nOWNER DECIDES: pick a day.\n\n## Check before sending\n- Read the terms.',
+    'form.md': '# Form: Acme\nForm: https://jobs.ashbyhq.com/acme/1/application\n\nUpload the CV at https://jobs.ashbyhq.com/acme/1/application.\n\n### Full Name, Email (required)\nfrom config.json contact\n\n### Privacy consent (required)\n\n### Why Acme?\nBecause.\n\n### Favourite tool (required, assumed)\nGit.\n\n### Start date\nOWNER DECIDES: pick a day.\n\n## Check before sending\n- Read the terms.',
     'notes.md': '## Check before sending\n- Confirm the dates.',
   };
   withFolder('ashby_acme_1', files, (folder) => {
@@ -79,8 +79,10 @@ test('sheetFiles writes the sheet with links relative to the folder and keeps a 
     assert.doesNotMatch(markdown, /Folder:/);
     assert.match(markdown, /Missing: the cover letter PDF; make them with node src\/cli\.ts pdf ashby:acme:1/);
     assert.match(markdown, /Upload: \[Ada-Lovelace-CV\.pdf\]\(\.\/Ada-Lovelace-CV\.pdf\)/);
-    assert.match(markdown, /## email\.txt, to send from your own mail\nTo: hr@acme\.example/);
-    assert.match(markdown, /## notes\.md, check before sending\n- Confirm the dates\./);
+    assert.match(markdown, /## Email, to send from your own mail\nTo: hr@acme\.example/);
+    // Answers only: no obvious fields, statements, file links to edit or check lists.
+    assert.match(markdown, /### Why Acme\?\nBecause\.\n\n### Favourite tool \(required, assumed\)\nGit\./);
+    assert.doesNotMatch(markdown, /Full Name|consent|To edit|To read|Check before|Confirm the dates|After applying/);
     assert.deepEqual(brief, [
       'Acme - Backend Engineer',
       'Apply at: https://jobs.ashbyhq.com/acme/1',
@@ -89,7 +91,9 @@ test('sheetFiles writes the sheet with links relative to the folder and keeps a 
       'Missing: the cover letter PDF; make them with node src/cli.ts pdf ashby:acme:1',
       'Email: to hr@acme.example, subject "Application: Backend Engineer"',
       'What to send: Upload the CV at https://jobs.ashbyhq.com/acme/1/application.',
-      'Yours to answer: Street address (required); Start date',
+      'Assumed, check these: Favourite tool (required, assumed)',
+      'NO ANSWER YET: Start date',
+      'Read first: [notes.md](out/ashby_acme_1/notes.md)',
       'Sheet: [sheet.md](out/ashby_acme_1/sheet.md)',
     ]);
   });
@@ -116,20 +120,22 @@ test("applySheet sends the owner to the employer's page, names the source, and s
 });
 
 test('sheetFiles fills contact answers and drops source notes and owner markers', () => {
-  const form = '# Form: Acme\n\nCover letter: not asked. Form: https://acme.example/apply\n\n### First Name\nFrom config.json contact.\n\n### Surname\nFrom config.json contact.\n\n### Email\nFrom config.json contact.\n\n### Phone\nFrom config.json contact.\n\n### City\nSpringfield\nSource: profile.';
+  const form = '# Form: Acme\n\nCover letter: not asked. Form: https://acme.example/apply\n\n### First Name\nFrom config.json contact.\n\n### LinkedIn URL\nFrom config.json contact.\n\n### GitHub\nFrom config.json contact.\n\n### City\nSpringfield\nSource: profile.';
   withFolder('ashby_acme_1', { 'form.md': form }, (folder) => {
-    const { markdown, brief } = sheetFiles(folder, 'out/ashby_acme_1', job, { name: 'Ada Lovelace', email: 'ada@acme.example' });
-    assert.match(markdown, /### First Name\nAda\n/);
-    assert.match(markdown, /### Surname\nLovelace\n/);
-    assert.match(markdown, /### Email\nada@acme\.example\n/);
-    assert.doesNotMatch(markdown, /Source:|config\.json/);
-    // A detail that config.json does not hold is the owner's to fill in, not a placeholder to copy.
-    assert.ok(brief.includes('Yours to answer: Phone'));
+    const { markdown, brief } = sheetFiles(folder, 'out/ashby_acme_1', job, { name: 'Ada Lovelace', linkedin: 'linkedin.com/in/ada' });
+    assert.match(markdown, /### LinkedIn URL\nlinkedin\.com\/in\/ada\n/);
+    assert.doesNotMatch(markdown, /First Name|Source:|config\.json/);
+    // A detail that config.json does not hold is named, not a placeholder to copy.
+    assert.ok(brief.includes('NO ANSWER YET: GitHub'));
     assert.ok(brief.includes('What to send: Cover letter: not asked.'));
   });
   const answers = '### Years with each tool\n- Node.js: 6\n- OWNER DECIDES: Docker\n\n### Why this role?\nI build backends.\nAdd: one sentence on the company.\n\nNotice period: OWNER DECIDES';
   withFolder('ashby_acme_2', { 'answers.md': answers }, (folder) => {
     const { markdown } = sheetFiles(folder, 'out/ashby_acme_2', job);
     assert.match(markdown, /- Node\.js: 6\n\n### Why this role\?\nI build backends\.\n\nNotice period: \n/);
+    // The form was read and asks only for the usual fields: no ready answers to wade through, only the links.
+    const known = sheetFiles(folder, 'out/ashby_acme_2', job, { github: 'github.com/ada' }, true).markdown;
+    assert.match(known, /Nothing to answer beyond the usual fields\.\nGitHub: github\.com\/ada\n$/);
+    assert.doesNotMatch(known, /Node\.js/);
   });
 });

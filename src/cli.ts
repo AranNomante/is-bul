@@ -14,7 +14,7 @@ import { type ListRow, listTable, ORDER } from './list.ts';
 import { renderDashboard, reportData, STATUSES } from './report.ts';
 import { applySheet, claimsNoLetter, type SheetJob, sheetFiles } from './sheet.ts';
 import { type Alive, aliveRequest, boardJob, judgeAlive } from './sources/alive.ts';
-import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, formPage, openQuestions, OWNER_LINK_SOURCES, videoQuestion } from './sources/forms.ts';
+import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, formPage, openQuestions, OWNER_LINK_SOURCES, permitQuestion, videoQuestion } from './sources/forms.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { parseWebResults } from './sources/websearch.ts';
@@ -96,7 +96,8 @@ const USAGE = `is-bul (run from the repository root)
       posting's apply link led to (one posting only) and is kept as the posting's link, except for Himalayas. For several,
       --out names the files with {id}. Himalayas, LinkedIn and freehire postings without a direct link print "Owner link":
       their apply needs a sign-in, so the owner pastes the real link (then --url). A form without an API, or one that could not
-      be read, prints "read the form in the browser:" with the form's own page. A question for a video answer is named first.
+      be read, prints "read the form in the browser:" with the form's own page. A question for a video answer
+      or for a work permit or residence abroad is named first.
   node src/cli.ts use-general <id> [<id>...] [--from out/general] [--force]
       Copies the general CV's cv.md and its ready form answers, answers.md (both from /cv), into each posting's out/<id>/
       folder, for an application without a tailored CV; an existing cv.md is kept unless --force.
@@ -867,10 +868,11 @@ async function form(ids: string[]): Promise<void> {
     }
     const { from, formUrl, questions } = read;
     const video = videoQuestion(questions);
+    const permit = permitQuestion(questions);
     const open = openQuestions(questions).map((q) => `"${q.label.length > 80 ? `${q.label.slice(0, 77)}...` : q.label}"${q.required ? '' : ' (optional)'}`);
     emit(
       { id: job.id, company: job.company, title: job.title, url: job.url, formUrl, from, questions },
-      `${prefix}${job.company} - ${job.title}: ${questions.length} questions (${from}), ${video ? `ASKS FOR A VIDEO: "${video.label}", ` : ''}${open.length ? `to answer: ${open.join('; ')}` : 'only the usual fields'}`,
+      `${prefix}${job.company} - ${job.title}: ${questions.length} questions (${from}), ${permit ? `NEEDS A PERMIT ABROAD: "${permit.label}", ` : ''}${video ? `ASKS FOR A VIDEO: "${video.label}", ` : ''}${open.length ? `to answer: ${open.join('; ')}` : 'only the usual fields'}`,
       opts.out?.replaceAll('{id}', fileId(job.id)),
     );
   }
@@ -1010,12 +1012,13 @@ function sheet(refs: string[], save = !!opts.save): void {
       console.log(applySheet(folder, rel, job).join('\n'));
       return;
     }
-    const { markdown, brief } = sheetFiles(folder, rel, job, readConfig().contact);
+    const formFile = (ext: string) => join(ROOT, 'data', 'tmp', `apply-form-${fileId(job?.id ?? '')}.${ext}`);
+    const formRead = !!job && (existsSync(join(folder, 'form.md')) || existsSync(formFile('json')) || existsSync(formFile('txt')));
+    const { markdown, brief } = sheetFiles(folder, rel, job, readConfig().contact, formRead);
     writeFileSync(join(folder, 'sheet.md'), markdown);
     console.log(brief.join('\n'));
     // Seven of nine sheets once went out without their form's answers (2026-12-17), so a form nobody read is named here.
-    const formFile = (ext: string) => join(ROOT, 'data', 'tmp', `apply-form-${fileId(job?.id ?? '')}.${ext}`);
-    if (job && !existsSync(join(folder, 'form.md')) && !existsSync(formFile('json')) && !existsSync(formFile('txt'))) {
+    if (job && !formRead) {
       console.log(`WARNING: form not read, so the sheet lacks its questions (fine for a site's own quick apply): ${formPage(job.apply_url || job.url)}`);
     }
   });

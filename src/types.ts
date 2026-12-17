@@ -68,6 +68,13 @@ export interface Config {
    * an empty list: none that names a Turkish city. On-site work abroad is not affected. `/profile` sets it from `tercihler.md`.
    */
   onsiteCities?: string[];
+  /**
+   * Drop postings and skip forms that demand a work permit, residence or citizenship in a country other than Turkey. Off unless
+   * true: an owner who holds one, or would move with a sponsored visa, can apply to them. `/profile` sets it.
+   */
+  skipForeignPermits?: boolean;
+  /** Drop postings that screen applicants with an AI interview. On unless false. */
+  skipAiInterviews?: boolean;
   /** How `/apply`, `/tailor` and `/fill` treat application forms. */
   application?: ApplicationRules;
   /** Optional: fills the placeholders in tailored CVs and cover letters when `pdf` makes the PDFs. Never sent to an agent. */

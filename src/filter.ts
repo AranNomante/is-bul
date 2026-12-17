@@ -72,11 +72,15 @@ const LOC_CLOSED = words(
 // "City, ST" addresses in the US.
 const US_STATE_CODE = /,\s*(?:al|ak|az|ca|co|ct|dc|fl|ga|il|ma|md|mi|mn|nc|nj|ny|oh|pa|tx|ut|va|wa)(?![\p{L}\p{N}])/u;
 
-export function keepLocation(location: string, remote: boolean | null): boolean {
+/** The Turkish cities the owner can work in: `TR_CITIES` holds only the biggest ones, and the home city may be another. */
+export const ownCities = (config: Pick<Config, 'homeCity' | 'onsiteCities'>): string[] => [config.homeCity, ...(config.onsiteCities ?? [])].filter(Boolean);
+
+export function keepLocation(location: string, remote: boolean | null, cities: string[] = []): boolean {
   const full = norm(location.replace(/https?:\/\/\S+/g, ' '));
   // Without freehire's guess: of 302 triaged postings that only the guess let through, 1 scored apply and none was applied to.
   const loc = full.replace(OPEN_TO_MANY, '').replace(OPEN_ELSEWHERE, '');
   if (LOC_OPEN.test(loc)) return true;
+  if (cities.length && words(cities.map((c) => escapeRe(norm(c))).join('|')).test(loc)) return true;
   if (OPEN_ELSEWHERE.test(full)) return false;
   return (remote === true || LOC_REMOTE.test(loc)) && !LOC_CLOSED.test(loc) && !US_STATE_CODE.test(loc);
 }
@@ -157,33 +161,50 @@ export function hasAiInterview(description: string): boolean {
   return AI_INTERVIEW.test(norm(description));
 }
 
+// Countries and unions abroad, as a permit demand names them; Turkey is not one of them.
+const ABROAD = String.raw`(?:the )?(?:eu|e\.u\.|european union|eea|uk|u\.k\.|united kingdom|us|u\.s\.|usa|united states|canada|germany|poland|france|spain|portugal|italy|netherlands|ireland|switzerland|romania|australia|india|israel|brazil|greece|denmark|sweden|norway|finland|austria|belgium|czechia|czech republic|hungary|bulgaria|ukraine|serbia|croatia|estonia|latvia|lithuania)`;
+// A demand for the right to work, residence or citizenship there. Of 43 stored postings it matched, triage had rated none eligible
+// (of 380 eligible ones, 2026-12-17).
+const FOREIGN_PERMIT = words(
+  String.raw`(?:authori[sz]ed|eligible|permitted|entitled|right|authori[sz]ation|permit|eligibility) to work in ${ABROAD}|${ABROAD} (?:work (?:permit|authori[sz]ation|visa)|citizen(?:ship)?|residency|residence|passport)|(?:must|should|need to|required to|are you) (?:be |currently )*(?:based|located|resid(?:e|ing)|living|live) in ${ABROAD}(?! ?(?:time|or (?:europe|emea|turkey)))`,
+);
+const NEGATED = /(?:\b(?:no|not|without)|n['’]t)\b[^.;?!]{0,25}$/;
+
+/** Whether a posting or a form question asks for the right to work, residence or citizenship in a country other than Turkey. */
+export function needsForeignPermit(text: string): boolean {
+  const t = norm(text).replace(/\s+/g, ' ');
+  const at = t.search(FOREIGN_PERMIT);
+  return at >= 0 && !NEGATED.test(t.slice(0, at));
+}
+
 /** Whether the location names a country on `blockedCountries`, or one of its aliases, as whole words. */
 export function inBlockedCountry(location: string, countries: BlockedCountry[] = []): boolean {
   const terms = countries.flatMap((c) => [c.name, ...(c.aliases ?? [])]).map((t) => escapeRe(norm(t)));
   return terms.length > 0 && words(terms.join('|')).test(norm(location));
 }
 
-/** The config lists `dropReason` checks. */
-export type Blocklists = Pick<Config, 'blockedCompanies' | 'blockedCountries' | 'onsiteCities'>;
+/** The config lists and switches `dropReason` checks. */
+export type Blocklists = Pick<Config, 'blockedCompanies' | 'blockedCountries' | 'onsiteCities' | 'skipForeignPermits' | 'skipAiInterviews'>;
 
 /**
- * Why a posting is left out regardless of lane and reach, or null: too old, a blocked company, an AI interview,
- * a location in a blocked country, on-site or hybrid in a Turkish city the owner does not accept.
+ * Why a posting is left out regardless of lane and reach, or null: too old, a blocked company, an AI interview (unless
+ * allowed), a location in a blocked country, a work permit or residence abroad it requires (when the owner skips those), on-site or hybrid in a Turkish city the owner does not accept.
  */
 export function dropReason(
   job: Pick<RawJob, 'company' | 'url' | 'description' | 'postedAt' | 'location'> & Partial<Pick<RawJob, 'source' | 'remote'>>,
   lists: Blocklists = {},
   now = Date.now(),
-): 'stale' | 'blocked' | 'ai-interview' | 'blocked-country' | 'onsite' | null {
+): 'stale' | 'blocked' | 'ai-interview' | 'blocked-country' | 'permit' | 'onsite' | null {
   if (isStale(job.postedAt, now)) return 'stale';
   if (isBlocked(job, lists.blockedCompanies?.map((b) => b.name))) return 'blocked';
-  if (hasAiInterview(job.description)) return 'ai-interview';
+  if (lists.skipAiInterviews !== false && hasAiInterview(job.description)) return 'ai-interview';
   if (inBlockedCountry(job.location, lists.blockedCountries)) return 'blocked-country';
+  if (lists.skipForeignPermits && needsForeignPermit(job.description)) return 'permit';
   if (onsiteElsewhere(job, lists.onsiteCities)) return 'onsite';
   return null;
 }
 
-type FilterConfig = Pick<Config, 'keywords' | 'languages' | 'lanes' | 'excludeTitles' | 'blockedCompanies' | 'blockedCountries' | 'onsiteCities'>;
+type FilterConfig = LaneRules & Blocklists & Pick<Config, 'homeCity' | 'keywords' | 'languages'>;
 
 /** Why the pre-filter leaves a posting out: a `dropReason`, a place out of reach, no lane for the title, or another language. */
 export type SkipReason = NonNullable<ReturnType<typeof dropReason>> | 'location' | 'title' | 'language';
@@ -196,7 +217,7 @@ export type SkipReason = NonNullable<ReturnType<typeof dropReason>> | 'location'
 export function screen(job: RawJob, config: FilterConfig, now = Date.now()): { lane: Lane; relevance: number } | { skip: SkipReason } {
   const drop = dropReason(job, config, now);
   if (drop) return { skip: drop };
-  if (!keepLocation(job.location, job.remote)) return { skip: 'location' };
+  if (!keepLocation(job.location, job.remote, ownCities(config))) return { skip: 'location' };
   const lane = laneHint(job.title, config, job.source === 'hn' ? job.description.slice(0, 600) : '');
   if (!lane) return { skip: 'title' };
   if (lane === 'easy' && needsOtherLanguage(job.title, config.languages)) return { skip: 'language' };

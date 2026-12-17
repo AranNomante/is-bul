@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formHost, formPage, openQuestions, parseLeverForm, recruiteeQuestions, videoQuestion } from '../src/sources/forms.ts';
+import { formHost, formPage, openQuestions, parseLeverForm, permitQuestion, recruiteeQuestions, videoQuestion } from '../src/sources/forms.ts';
 
 test('openQuestions leaves out the usual fields, uploads, notices and voluntary surveys', () => {
   const q = (label: string, type = 'text', voluntary = false) => ({ label, required: true, type, ...(voluntary ? { voluntary } : {}) });
@@ -33,6 +33,13 @@ test("formPage gives the form's own page where the board has one, and the postin
   assert.equal(formPage('https://apply.workable.com/acme/j/AB12/'), 'https://apply.workable.com/acme/j/AB12/apply/');
   assert.equal(formPage('https://careers.acme.example/jobs/123'), 'https://careers.acme.example/jobs/123/applications/new');
   for (const same of ['https://acme.bamboohr.com/careers/12', 'https://app.dover.com/apply/acme/1', 'https://acme.example/job/x/123/']) assert.equal(formPage(same), same);
+});
+
+test('permitQuestion finds a required question on a permit or residence abroad', () => {
+  const q = (label: string, required: boolean) => ({ label, required, type: 'select', options: ['Yes', 'No'] });
+  const asks = q('Are you legally authorized to work in the United States?', true);
+  assert.equal(permitQuestion([q('Why Acme?', true), asks]), asks);
+  assert.equal(permitQuestion([q('Are you legally authorized to work in the United States?', false), q('Will you need visa sponsorship?', true)]), undefined);
 });
 
 test('videoQuestion finds a request for a video, required or not, and not a question about video work', () => {
