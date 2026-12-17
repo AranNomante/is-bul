@@ -1,4 +1,5 @@
 import { getJson, getText } from '../http.ts';
+import { needsForeignPermit } from '../filter.ts';
 import { decodeEntities, htmlToText } from '../text.ts';
 import type { FormQuestion } from './greenhouse.ts';
 
@@ -24,6 +25,36 @@ export function formHost(url: string): FormHost | null {
   if (/^[a-z0-9-]+\.recruitee\.com$/.test(u.hostname) && /^\/o\/[^/]+/.test(u.pathname)) return 'recruitee';
   return null;
 }
+
+// Boards that keep the form on a page of its own, each tried on a real posting (2026-12-17). Elsewhere the posting's page holds
+// the form or opens it with a button.
+const FORM_PAGE: [RegExp, string][] = [
+  [/^https:\/\/jobs\.ashbyhq\.com\/[^/]+\/[^/]+$/, '/application'],
+  [/^https:\/\/www\.careers-page\.com\/[^/]+\/job\/[^/]+$/, '/apply'],
+  [/^https:\/\/[^/]+\.breezy\.hr\/p\/[^/]+$/, '/apply'],
+  [/^https:\/\/[^/]+\.jobs\.personio\.com\/job\/\d+$/, '/apply'],
+  [/^https:\/\/apply\.workable\.com\/[^/]+\/j\/[^/]+$/, '/apply/'],
+  // Teamtailor, on its own host and on companies' domains.
+  [/^https:\/\/[^/]+\/jobs\/\d+$/, '/applications/new'],
+];
+
+/** Where to read a form that has no API: its own page when the board has one, else the posting's link as it is. */
+export function formPage(url: string): string {
+  const page = url.replace(/[?#].*$/, '').replace(/\/+$/, '');
+  const end = FORM_PAGE.find(([re]) => re.test(page))?.[1];
+  return end ? page + end : url;
+}
+
+// A video answer, required or not: a field for one, or a request to record or share one. Work with video does not count.
+const VIDEO =
+  /\b(?:record|upload|submit|share|send|attach|include|make|film)\b[^.?!\n]{0,60}\bvideo\b|\bvideo\b[^.?!\n]{0,20}\b(?:introduction|intro|answer|response|message|pitch|recording|link|url|upload)\b|\bloom\b/i;
+
+export const videoQuestion = (questions: FormQuestion[]): FormQuestion | undefined =>
+  questions.find((q) => q.type.includes('video') || (q.type.includes('file') && /\bvideo\b/i.test(q.label)) || VIDEO.test(`${q.label}\n${q.description ?? ''}`));
+
+/** A required question that only someone with a permit or residence in another country can answer yes to. */
+export const permitQuestion = (questions: FormQuestion[]): FormQuestion | undefined =>
+  questions.find((q) => q.required && needsForeignPermit(q.label));
 
 // Labels of the fields every form has, which the CV and config.json's contact answer.
 const STANDARD_FIELD =

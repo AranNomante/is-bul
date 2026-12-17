@@ -31,8 +31,8 @@ A file holds an array, or one object. Plain JSON: double quotes, no comments, no
   - `easy`: remote work that truly needs no experience.
 - `remote`: decided from the whole posting, not only its location field.
   - `eligible`: doable from the candidate's home city (`tercihler.md`): worldwide, EMEA, Europe with no EU-residence or EU-permit condition, Turkey, or the employer hires there through an EOR or as a contractor.
-  - `not_eligible`: remote, but limited to other countries, to residents or permit holders elsewhere, or to time zones `tercihler.md` rules out.
-  - `unclear`: the posting does not say enough.
+  - `not_eligible`: remote, but limited to other countries, to residents or permit holders elsewhere, or to time zones `tercihler.md` rules out. Also when the location names only a place abroad ("Poland, PL", "Munich") and the text does not open it to other countries, unless `tercihler.md` says the candidate may work there.
+  - `unclear`: the posting names no place at all, or contradicts itself.
   - `onsite_tr`: on-site or hybrid in Turkey.
   - `onsite_abroad`: on-site or hybrid outside Turkey.
 - `remoteEvidence`: the phrase that decided `remote`, quoted from the posting when possible.
@@ -48,6 +48,7 @@ A file holds an array, or one object. Plain JSON: double quotes, no comments, no
   - 20–44: several critical gaps.
   - 0–19: `not_eligible`, `onsite_abroad` (unless `tercihler.md` accepts relocation there), or clearly the wrong field.
   - One missing critical requirement caps the score at 60, two or more at 40.
+  - Main language, only when `tercihler.md` has a `Main languages` line: when the posting's main programming language is not on it, that requirement is at most `partial` and the score at most 55, however well the rest fits and even when the profile lists the language.
   - In the easy lane, score how easy the job is to get and to do remotely, not the stack match.
 - `verdict`:
   - `apply`: score 70 or more, and remote is `eligible` or the job is on-site in a city `tercihler.md` accepts.
@@ -59,5 +60,6 @@ A file holds an array, or one object. Plain JSON: double quotes, no comments, no
 
 - `profile/profile.md` is the only source of facts about the candidate, and `tercihler.md` the only source of their search preferences. Never assume a skill, years of experience or a work permit it does not state; TODO lines are unknown.
 - When a posting requires EU, UK or US work authorization or residence, `remote` is `not_eligible` until `tercihler.md` says the candidate has it.
-- A location ending in "freehire's guess: Turkey and N other countries" (older rows: "open to Turkey and N other countries") or "freehire's guess: DE, AT only" is the freehire site's reading of the posting, not the employer's word. Decide `remote` from the posting's own text and quote that text in `remoteEvidence`; when the text does not say where the work can be done from, `remote` is `unclear`.
+- A location ending in "freehire's guess: Turkey and N other countries" (older rows: "open to Turkey and N other countries") or "freehire's guess: DE, AT only" is the freehire site's reading of the posting, not the employer's word. Decide `remote` from the posting's own text and quote that text in `remoteEvidence`; when the text does not say where the work can be done from, the location without the guess decides.
+- "The offer is available from: Europe, EMEA, Romania" is a job board's header: the regions only describe the countries in it. With countries named and Turkey not among them, the job is in those countries (`not_eligible`) unless the employer's own text opens it wider or `tercihler.md` says the candidate may work there. The same holds for an EOR named in another country.
 - Be strict: a confident wrong `apply` costs the candidate more time than a careful `maybe`.

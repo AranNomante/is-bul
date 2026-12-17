@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import type { Contact } from './types.ts';
 
 /** A stored posting, for the lines on where to apply. */
 export interface SheetJob {
@@ -72,35 +73,94 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
 }
 
 /**
- * The sheet as `sheet.md` in the folder, links relative to it, and a few lines for the session to show instead of the whole
- * sheet: where to apply, what to upload, the email's address and subject, how many answers the owner decides, a link to the file.
+ * Answers are copied into forms as they stand: contact answers get their values, source notes and owner markers go. A question
+ * only the owner can answer keeps an empty answer.
  */
-export function sheetFiles(folder: string, rel: string, job?: SheetJob): { markdown: string; brief: string[] } {
-  const head = applySheet(folder, rel, job);
-  // Links relative to sheet.md; the Missing line keeps its command, which runs from the repository root.
-  const missing = head.find((l) => l.startsWith('Missing:'));
-  const full = applySheet(folder, '.', job)
-    .filter((l) => !l.startsWith('Folder:'))
-    .map((l) => (l.startsWith('Missing:') && missing ? missing : l.startsWith('--- ') ? `## ${l.slice(4)}` : l));
-  const markdown = `${full.join('\n')}\n`;
-  const brief = head.slice(0, head.indexOf('') === -1 ? head.length : head.indexOf('')).filter((l) => !/^(Folder|To edit|To read):/.test(l));
+function pasteReady(markdown: string, contact: Contact): string {
+  const [first, ...last] = (contact.name ?? '').split(' ');
+  const fields: [RegExp, string | undefined][] = [
+    [/first name|given name/i, first],
+    [/last name|family name|surname/i, last.join(' ')],
+    [/e-?mail/i, contact.email],
+    [/phone/i, contact.phone],
+    [/linked ?in/i, contact.linkedin],
+    [/website|portfolio|blog/i, contact.website || contact.github],
+    [/github/i, contact.github],
+    [/name/i, contact.name],
+  ];
+  let heading = '';
+  return markdown
+    .split('\n')
+    .flatMap((raw) => {
+      const line = raw.replace(/\**OWNER DECIDES.*$/, '');
+      if (line !== raw && !/[\p{L}\p{N}]/u.test(line)) return [];
+      if (line.startsWith('#')) heading = line;
+      if (/^(Source|How|Add):/.test(line)) return [];
+      if (!/^from config\.json contact/i.test(line)) return [line];
+      return [fields.find(([re]) => re.test(heading))?.[1] || ''];
+    })
+    .join('\n');
+}
+
+// Fields the owner fills without looking, and statements only they can make: no line in the sheet.
+const OBVIOUS =
+  /^(?:(?:your|full|first|last|legal|preferred|given|family|middle) )*(?:name|surname|e-?mail(?: address)?|(?:mobile |tele)?phone(?: number)?|(?:upload )?(?:your )?(?:resume|cv)(?:\/(?:resume|cv))?)$/i;
+const STATEMENT = /\bconsent\b|privacy|captcha|human check/i;
+
+/** form.md's questions with their answers, each `###` part as it stands: no intro, no obvious fields, no checks. */
+function answerParts(form: string): string[] {
+  return form.split(/^(?=#)/m).filter((part) => {
+    const heading = part.match(/^### (.+)/)?.[1]?.replace(/\s*\([^)]*\)\s*$/, '');
+    if (!heading || STATEMENT.test(heading)) return false;
+    return !heading.split(/\s*(?:,|&|\band\b)\s*/).filter(Boolean).every((field) => OBVIOUS.test(field.trim()));
+  });
+}
+
+const short = (q: string): string => (q.length > 80 ? `${q.slice(0, 77)}...` : q);
+const title = (part: string): string => short((part.match(/^### (.+)/)?.[1] ?? '').trim());
+
+/**
+ * The sheet as `sheet.md` in the folder: where to apply, what to upload, the email to send and the answers to copy, nothing
+ * else (owner decision 2026-12-17); and a few lines for the session to show instead of it, with the answers that rest on an
+ * assumption (`assumed` in the question's brackets) named. `formRead`: the form's questions are known, so a posting without
+ * form.md asks for the usual fields only.
+ */
+export function sheetFiles(folder: string, rel: string, job?: SheetJob, contact: Contact = {}, formRead = false): { markdown: string; brief: string[] } {
   const read = (f: string) => {
     try {
-      return readFileSync(join(folder, f), 'utf8');
+      return readFileSync(join(folder, f), 'utf8').trim();
     } catch {
       return '';
     }
   };
+  const top = (lines: string[]) => lines.slice(0, lines.indexOf('') === -1 ? lines.length : lines.indexOf(''));
+  const head = top(applySheet(folder, rel, job));
+  // Links relative to sheet.md; the Missing line keeps its command, which runs from the repository root.
+  const missing = head.find((l) => l.startsWith('Missing:'));
+  const where = top(applySheet(folder, '.', job))
+    .filter((l) => !/^(Folder|Found on|To edit|To read|No cover letter)\b/.test(l))
+    .map((l) => (l.startsWith('Missing:') && missing ? missing : l));
+  const form = read('form.md');
+  const parts = answerParts(pasteReady(form, contact));
+  const links = [contact.linkedin && `LinkedIn: ${contact.linkedin}`, contact.github && `GitHub: ${contact.github}`].filter(Boolean);
+  const answers = form ? parts.map((p) => p.trim()).join('\n\n') : formRead ? '' : pasteReady(read('answers.md'), contact);
   const email = read('email.txt');
+  const body = [email && `## Email, to send from your own mail\n${email}`, answers || (formRead && ['Nothing to answer beyond the usual fields.', ...links].join('\n'))];
+  const markdown = `${[where.join('\n'), ...body.filter(Boolean)].join('\n\n')}\n`;
+
+  const brief = head.filter((l) => !/^(Folder|To edit|To read):/.test(l));
   const to = email.match(/^To:\s*(.+)$/m)?.[1]?.trim();
   const subject = email.match(/^Subject:\s*(.+)$/m)?.[1]?.trim();
   if (to) brief.push(`Email: to ${to}${subject ? `, subject "${subject}"` : ''}`);
-  const form = read('form.md');
-  // form.md's first line of text says whether a cover letter is asked and what to upload; a heading or the form's URL line may come before it.
-  const first = form.split('\n').find((l) => l.trim() && !/^\s*#/.test(l) && !FORM_URL.test(l))?.trim();
+  // The text before form.md's first question says whether a cover letter is asked and what to upload; the form's URL is shown above.
+  const intro = (form.split(/^### /m)[0] as string).split('\n');
+  const first = intro.map((l) => l.replace(/\bform\b[^\n:]{0,20}:[*_\s]*<?https?:\S+/i, '').trim()).find((l) => l && !l.startsWith('#'));
   if (first) brief.push(`What to send: ${first}`);
-  const decides = form.match(/OWNER DECIDES/g)?.length ?? 0;
-  if (decides) brief.push(`Owner decides: ${decides} answer${decides === 1 ? '' : 's'} in form.md`);
+  const assumed = parts.map(title).filter((q) => /\([^)]*\bassumed\)$/i.test(q));
+  if (assumed.length) brief.push(`Assumed, check these: ${assumed.join('; ')}`);
+  const empty = parts.filter((p) => !p.replace(/^### .+/, '').trim()).map(title);
+  if (empty.length) brief.push(`NO ANSWER YET: ${empty.join('; ')}`);
+  if (read('notes.md')) brief.push(`Read first: [notes.md](${rel}/notes.md)`);
   brief.push(`Sheet: [sheet.md](${rel}/sheet.md)`);
   return { markdown, brief };
 }

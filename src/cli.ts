@@ -3,7 +3,7 @@ import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT, twinLookup } from './db.ts';
 import { LANES, saveEvaluations, VERDICTS } from './evals.ts';
-import { dropReason, keepLocation, screen, type SkipReason } from './filter.ts';
+import { dropReason, screen, type SkipReason } from './filter.ts';
 import { guard } from './guard.ts';
 import { getStatus } from './http.ts';
 import { appliedPostings } from './inbox.ts';
@@ -13,8 +13,8 @@ import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, ke
 import { type ListRow, listTable, ORDER } from './list.ts';
 import { renderDashboard, reportData, STATUSES } from './report.ts';
 import { applySheet, claimsNoLetter, type SheetJob, sheetFiles } from './sheet.ts';
-import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
-import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, openQuestions, OWNER_LINK_SOURCES } from './sources/forms.ts';
+import { type Alive, aliveRequest, boardJob, judgeAlive } from './sources/alive.ts';
+import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, formPage, openQuestions, OWNER_LINK_SOURCES, permitQuestion, videoQuestion } from './sources/forms.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { parseWebResults } from './sources/websearch.ts';
@@ -27,7 +27,8 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts fetch [--only <source key>] [--force]
       Fetch every source, remove invisible characters and flag hidden text or lines addressed to an AI, pre-filter
       (age, blocked companies, AI interviews, location, lane), store new postings; then delete stored postings not yet
-      acted on that the pre-filter now drops, and list the flagged postings waiting for triage.
+      acted on that the pre-filter now drops, move the untriaged ones to the lane config.json now gives them, and count
+      what waits for triage per lane (--lane triages only its own), the flagged postings listed.
   node src/cli.ts websearch-save <file.json>
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
@@ -76,8 +77,8 @@ const USAGE = `is-bul (run from the repository root)
       domains it links to. A .html file is the HTML part, any other the plain text. Only files in data/tmp, and they
       are deleted after reading: no mail text stays on disk.
   node src/cli.ts alive <id|url> [<id|url>...]
-      One request per posting to its source, and one to its employer's page when freehire gave it: prints open, closed or
-      unknown with the reason. On a clear closed signal
+      One request per posting to its source, and one to its employer's board or page when freehire gave it: prints open,
+      closed or unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice, freehire's closed date) a posting not yet
       acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403; HN, Remotive, Remote OK and LinkedIn have
       no check.
@@ -94,7 +95,9 @@ const USAGE = `is-bul (run from the repository root)
       Recruitee from its careers API; with --out it prints the ones that need an answer written. --url names the form a
       posting's apply link led to (one posting only) and is kept as the posting's link, except for Himalayas. For several,
       --out names the files with {id}. Himalayas, LinkedIn and freehire postings without a direct link print "Owner link":
-      their apply needs a sign-in, so the owner pastes the real link (then --url). Other forms print "No form API" with the URL.
+      their apply needs a sign-in, so the owner pastes the real link (then --url). A form without an API, or one that could not
+      be read, prints "read the form in the browser:" with the form's own page. A question for a video answer
+      or for a work permit or residence abroad is named first.
   node src/cli.ts use-general <id> [<id>...] [--from out/general] [--force]
       Copies the general CV's cv.md and its ready form answers, answers.md (both from /cv), into each posting's out/<id>/
       folder, for an application without a tailored CV; an existing cv.md is kept unless --force.
@@ -109,7 +112,8 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts sheet <id|folder> [<id|folder>...] [--save]
       What to send and where, read-only: the posting and form URLs, the folder's files as Markdown links (to upload, edit
       and read), missing PDFs, email.txt, form.md and the "check before sending" part of notes.md. --save writes it to
-      sheet.md in the folder instead and prints a few lines: where, what to upload, the email, the owner's answers.`;
+      sheet.md in the folder instead, ready to copy from (contact details filled in, no source notes), and prints a few
+      lines: where, what to upload, the email, the questions left to the owner, and a warning when nobody read the form.`;
 
 function fail(message: string): never {
   console.error(message);
@@ -213,31 +217,49 @@ function readConfig(): Config {
 /**
  * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder, no recorded event) that the
  * pre-filter now drops: older than MAX_AGE_DAYS, a blocked company, an AI interview, a blocked country, or on-site in a Turkish
- * city outside `onsiteCities`; and, before triage only, a location out of reach. They would only cost triage tokens.
+ * city outside `onsiteCities`. They would only cost triage tokens. A posting still waiting for triage goes through the whole
+ * pre-filter again, so a change to the lanes or keywords in config.json reaches it: it moves to its new lane, or goes when no
+ * lane takes its title.
  */
 function removeDropped(config: Config): string {
   const rows = (
     db
-      .prepare(`SELECT id, status, source, company, url, description, location, remote, posted_at FROM jobs
+      .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, lane_hint, relevance FROM jobs
       WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)`)
       .all() as unknown as {
       id: string;
       status: string;
       source: RawJob['source'];
       company: string;
+      title: string;
       url: string;
       description: string;
       location: string;
       remote: number | null;
       posted_at: string | null;
+      lane_hint: string;
+      relevance: number;
     }[]
   ).map((r) => ({ ...r, remote: r.remote === null ? null : r.remote === 1 }));
   const counts: Record<string, number> = {};
+  let moved = 0;
   const delEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
   const delJob = db.prepare('DELETE FROM jobs WHERE id = ?');
+  const setLane = db.prepare('UPDATE jobs SET lane_hint = ?, relevance = ? WHERE id = ?');
   transaction(() => {
     for (const r of rows) {
-      const reason = dropReason({ ...r, postedAt: r.posted_at }, config) ?? (r.status === 'new' && !keepLocation(r.location, r.remote) ? 'location' : null);
+      const job = { ...r, externalId: r.id, salary: null, postedAt: r.posted_at };
+      let reason: SkipReason | null;
+      if (r.status === 'new') {
+        const pf = screen(job, config);
+        reason = 'skip' in pf ? pf.skip : null;
+        if ('lane' in pf && (pf.lane !== r.lane_hint || pf.relevance !== r.relevance)) {
+          setLane.run(pf.lane, pf.relevance, r.id);
+          if (pf.lane !== r.lane_hint) moved++;
+        }
+      } else {
+        reason = dropReason(job, config);
+      }
       // A tailored posting stays until the owner records what they did with it.
       if (!reason || existsSync(outFolder(r.id))) continue;
       delEval.run(r.id);
@@ -246,7 +268,7 @@ function removeDropped(config: Config): string {
     }
   });
   const parts = Object.entries(counts).map(([reason, k]) => `${k} ${reason}`);
-  return parts.length ? ` Removed from the database: ${parts.join(', ')}.` : '';
+  return `${moved ? ` Moved to another lane: ${moved}.` : ''}${parts.length ? ` Removed from the database: ${parts.join(', ')}.` : ''}`;
 }
 
 async function fetchAll(): Promise<void> {
@@ -400,12 +422,15 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
   return fresh;
 }
 
-/** The postings waiting for triage, the flagged ones listed first, after `fetch` or `websearch-save`. */
+/** The postings waiting for triage, counted per lane, the flagged ones listed first, after `fetch` or `websearch-save`. */
 function reportPending(added: number, removed: string): void {
-  const { n, direct } = db
-    .prepare(`SELECT COUNT(*) AS n, coalesce(SUM(${DIRECT}), 0) AS direct FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
-      WHERE e.job_id IS NULL AND j.status = 'new'`)
-    .get() as { n: number; direct: number };
+  const lanes = db
+    .prepare(`SELECT j.lane_hint AS lane, COUNT(*) AS n, SUM(${DIRECT}) AS direct FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
+      WHERE e.job_id IS NULL AND j.status = 'new' GROUP BY j.lane_hint ORDER BY j.lane_hint`)
+    .all() as unknown as { lane: string; n: number; direct: number }[];
+  const n = lanes.reduce((sum, l) => sum + l.n, 0);
+  const direct = lanes.reduce((sum, l) => sum + l.direct, 0);
+  const perLane = lanes.length ? ` (${lanes.map((l) => `${l.lane} ${l.n}`).join(', ')})` : '';
   const flagged = db
     .prepare(`SELECT j.id, j.company, j.title, j.flags FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
       WHERE e.job_id IS NULL AND j.status = 'new' AND j.flags != '' ORDER BY j.first_seen DESC`)
@@ -414,7 +439,7 @@ function reportPending(added: number, removed: string): void {
     console.log(`\nFLAGGED, left out of triage until the owner allows it (pending --flagged): ${flagged.length}`);
     for (const f of flagged) console.log(`  ${f.id} ${f.company} - ${f.title}: ${f.flags}`);
   }
-  console.log(`\n${added} new postings; ${n} waiting for triage, ${direct} of them with a direct link${flagged.length ? `, ${flagged.length} flagged` : ''}.${removed}`);
+  console.log(`\n${added} new postings; ${n} waiting for triage${perLane}, ${direct} of them with a direct link${flagged.length ? `, ${flagged.length} flagged` : ''}.${removed}`);
 }
 
 /** Stores the `web-posting-search` agent's results through the same check, pre-filter and dedupe as `fetch`. */
@@ -728,8 +753,12 @@ async function alive(refs: string[]): Promise<void> {
       result = judgeAlive(job, status, body);
       // freehire learns of a closed posting late: 6 of 54 employer pages opened on 2026-12-17 were already gone.
       if (result.state === 'open' && job.apply_url && !UNSURE_PAGE.test(job.apply_url)) {
-        const page = (await getStatus(job.apply_url, 'text/html')).status;
-        if (page === 404 || page === 410) result = { state: 'closed', reason: `HTTP ${page} from the employer's page` };
+        const board = boardJob(job.apply_url);
+        const ask = (board && aliveRequest(board)) ?? { url: job.apply_url, accept: 'text/html' };
+        const page = await getStatus(ask.url, ask.accept);
+        const there: Alive | null = board ? judgeAlive(board, page.status, page.body) : null;
+        if (there?.state === 'closed') result = there;
+        else if (!board && (page.status === 404 || page.status === 410)) result = { state: 'closed', reason: `HTTP ${page.status} from the employer's page` };
       }
     } catch (e) {
       result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };
@@ -830,18 +859,20 @@ async function form(ids: string[]): Promise<void> {
       } else if (host === 'recruitee') {
         read = { from: 'Recruitee careers API', ...(await fetchRecruiteeQuestions(url)) };
       } else {
-        console.log(`${prefix}No form API for ${job.source}; read the form in the browser: ${url}`);
+        console.log(`${prefix}No form API; read the form in the browser: ${formPage(url)}`);
         continue;
       }
     } catch (e) {
-      console.log(`${prefix}form not read (${e instanceof Error ? e.message : e}); read it in the browser: ${url}`);
+      console.log(`${prefix}${e instanceof Error ? e.message : e}; read the form in the browser: ${formPage(url)}`);
       continue;
     }
     const { from, formUrl, questions } = read;
+    const video = videoQuestion(questions);
+    const permit = permitQuestion(questions);
     const open = openQuestions(questions).map((q) => `"${q.label.length > 80 ? `${q.label.slice(0, 77)}...` : q.label}"${q.required ? '' : ' (optional)'}`);
     emit(
       { id: job.id, company: job.company, title: job.title, url: job.url, formUrl, from, questions },
-      `${prefix}${job.company} - ${job.title}: ${questions.length} questions (${from}), ${open.length ? `to answer: ${open.join('; ')}` : 'only the usual fields'}`,
+      `${prefix}${job.company} - ${job.title}: ${questions.length} questions (${from}), ${permit ? `NEEDS A PERMIT ABROAD: "${permit.label}", ` : ''}${video ? `ASKS FOR A VIDEO: "${video.label}", ` : ''}${open.length ? `to answer: ${open.join('; ')}` : 'only the usual fields'}`,
       opts.out?.replaceAll('{id}', fileId(job.id)),
     );
   }
@@ -981,9 +1012,15 @@ function sheet(refs: string[], save = !!opts.save): void {
       console.log(applySheet(folder, rel, job).join('\n'));
       return;
     }
-    const { markdown, brief } = sheetFiles(folder, rel, job);
+    const formFile = (ext: string) => join(ROOT, 'data', 'tmp', `apply-form-${fileId(job?.id ?? '')}.${ext}`);
+    const formRead = !!job && (existsSync(join(folder, 'form.md')) || existsSync(formFile('json')) || existsSync(formFile('txt')));
+    const { markdown, brief } = sheetFiles(folder, rel, job, readConfig().contact, formRead);
     writeFileSync(join(folder, 'sheet.md'), markdown);
     console.log(brief.join('\n'));
+    // Seven of nine sheets once went out without their form's answers (2026-12-17), so a form nobody read is named here.
+    if (job && !formRead) {
+      console.log(`WARNING: form not read, so the sheet lacks its questions (fine for a site's own quick apply): ${formPage(job.apply_url || job.url)}`);
+    }
   });
 }
 

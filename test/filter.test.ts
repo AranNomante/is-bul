@@ -53,6 +53,8 @@ test('keepLocation reads the Turkish location strings of kariyer.net and LinkedI
   }
   assert.equal(keepLocation('', true), true, 'kariyer.net remote card without a city');
   for (const loc of ['Kayseri, İş Yerinde', 'Muğla, Hibrit', 'Adana']) assert.equal(keepLocation(loc, false), false, loc);
+  // The home city counts whatever its size.
+  assert.equal(keepLocation('Adana, İş Yerinde', false, ['Adana']), true);
 });
 
 test('laneHint sorts titles into lanes and drops the rest', () => {
@@ -68,6 +70,19 @@ test('laneHint sorts titles into lanes and drops the rest', () => {
   assert.equal(laneHint('Engineering Manager', config), null);
   assert.equal(laneHint('Account Executive', config), null);
   assert.equal(laneHint('Multiple roles', config, 'We are hiring a Data Engineer and a QA lead'), 'core');
+});
+
+test('laneHint keeps AI and data roles in the core lane with a word in between, a suffix or a Turkish title', () => {
+  for (const title of [
+    'Artificial Intelligence Engineer', 'Data Products Engineer', 'Data & AI Architect', 'AI engineering roles',
+    'Solutions Architect (AI)', 'Reliability Engineer - GenAI', 'Yapay Zeka Mühendisi', 'Kıdemli Veri Mühendisi',
+    'Senior Software Development Engineer',
+  ]) {
+    assert.equal(laneHint(title, config), 'core', title);
+  }
+  for (const title of ['Data Center Engineer', 'Datacenter Facilities Engineer', 'Air Systems Engineer', 'Makine Mühendisi', 'Software Development Engineer in Test']) {
+    assert.equal(laneHint(title, config), 'diploma', title);
+  }
 });
 
 test('laneHint treats a lane with no terms as turned off', () => {
@@ -144,4 +159,6 @@ test('screen names why a posting is left out', () => {
   assert.deepEqual(screen(job({ location: 'San Francisco, CA' }), config), { skip: 'location' });
   assert.deepEqual(screen(job({ title: 'Office Coordinator' }), config), { skip: 'title' });
   assert.deepEqual(screen(job({ postedAt: '2000-01-01T00:00:00.000Z' }), config), { skip: 'stale' });
+  assert.deepEqual(screen(job({ location: 'Adana, İş Yerinde', remote: false }), config), { skip: 'location' });
+  assert.ok('lane' in screen(job({ location: 'Adana, İş Yerinde', remote: false }), { ...config, homeCity: 'Adana' }));
 });

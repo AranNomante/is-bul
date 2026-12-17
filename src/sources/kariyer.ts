@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openDb } from '../db.ts';
-import { keepLocation, laneHint, onsiteElsewhere } from '../filter.ts';
+import { keepLocation, laneHint, onsiteElsewhere, ownCities } from '../filter.ts';
 import { getText } from '../http.ts';
 import { decodeEntities, htmlToText, norm } from '../text.ts';
 import type { Config, Lane, RawJob } from '../types.ts';
@@ -153,7 +153,7 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
   const rank = (j: RawJob): number =>
     (stub(j) ? 10 : 0) + LANE_ORDER.indexOf(laneHint(j.title, config) as Lane) * 2 + (j.remote || norm(j.location).includes(home) ? 0 : 1);
   const wanted = jobs
-    .filter((j) => keepLocation(j.location, j.remote) && !onsiteElsewhere(j, config.onsiteCities) && laneHint(j.title, config) && stub(j) !== false)
+    .filter((j) => keepLocation(j.location, j.remote, ownCities(config)) && !onsiteElsewhere(j, config.onsiteCities) && laneHint(j.title, config) && stub(j) !== false)
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, refused ? 0 : REQUEST_BUDGET - requests);
   for (const job of wanted) {

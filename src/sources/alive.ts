@@ -45,6 +45,18 @@ export function aliveRequest(job: StoredJob): { url: string; accept: string } | 
   }
 }
 
+/**
+ * The posting an employer link leads to on a Greenhouse or Ashby board, for `aliveRequest`; null for any other page. Their APIs
+ * are the surer answer: of 74 stored links (2026-12-17) the page missed 3 of the 7 closed ones (Greenhouse redirects those to
+ * the board) and answered 404 for 3 that were open.
+ */
+export function boardJob(url: string): StoredJob | null {
+  const [, board, id] = url.match(/^https:\/\/(?:job-boards|boards)\.greenhouse\.io\/([^/]+)\/jobs\/(\d+)/) ?? [];
+  if (id) return { id: `greenhouse:${board}:${id}`, source: 'greenhouse', url };
+  const [, org, job] = url.match(/^https:\/\/jobs\.ashbyhq\.com\/([^/]+)\/([0-9a-f-]{36})/) ?? [];
+  return job ? { id: `ashby:${org}:${job}`, source: 'ashby', url } : null;
+}
+
 /** kariyer.net's notice on a posting the employer took down ("İlan yayından kaldırılmıştır"). */
 const KARIYER_CLOSED = /yayından kaldırılmıştır/i;
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { aliveRequest, judgeAlive } from '../src/sources/alive.ts';
+import { aliveRequest, boardJob, judgeAlive } from '../src/sources/alive.ts';
 
 const fixture = (name: string): string => readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
 
@@ -17,6 +17,14 @@ test('aliveRequest asks each source about the one posting', () => {
   assert.equal(aliveRequest(ashby)?.url, 'https://api.ashbyhq.com/posting-api/job-board/acme');
   assert.equal(aliveRequest(himalayas)?.url, 'https://himalayas.app/jobs/api/companies/acme/jobs/support-engineer-42');
   assert.deepEqual(aliveRequest(kariyer), { url: kariyer.url, accept: 'text/html' });
+});
+
+test('boardJob names the board posting behind a Greenhouse or Ashby link, and nothing for other pages', () => {
+  const id = '0b6f2c1e-1111-4222-8333-444455556666';
+  assert.equal(boardJob('https://job-boards.greenhouse.io/acme/jobs/123?gh_src=x')?.id, 'greenhouse:acme:123');
+  assert.equal(boardJob(`https://jobs.ashbyhq.com/acme/${id}/application`)?.id, `ashby:acme:${id}`);
+  // The EU board has an API host of its own, so its page is asked.
+  for (const url of ['https://job-boards.eu.greenhouse.io/acme/jobs/123', 'https://jobs.ashbyhq.com/acme', 'https://acme.bamboohr.com/careers/12']) assert.equal(boardJob(url), null, url);
 });
 
 test('aliveRequest has no check for sources without a closed signal', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropReason, hasAiInterview, inBlockedCountry, isBlocked, isStale, MAX_AGE_DAYS, onsiteElsewhere } from '../src/filter.ts';
+import { dropReason, hasAiInterview, inBlockedCountry, isBlocked, isStale, MAX_AGE_DAYS, needsForeignPermit, onsiteElsewhere } from '../src/filter.ts';
 
 const NOW = Date.parse('2026-12-07T00:00:00Z');
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
@@ -93,6 +93,36 @@ test('dropReason names the first reason a posting is left out, or null', () => {
   assert.equal(dropReason({ ...job, description: 'Start with an AI interview.' }, {}, NOW), 'ai-interview');
   assert.equal(dropReason({ ...job, location: 'Karachi or remote' }, lists, NOW), 'blocked-country');
   assert.equal(dropReason({ ...job, location: 'Karachi or remote' }, {}, NOW), null);
+  assert.equal(dropReason({ ...job, description: 'You must be authorized to work in the US.' }, { skipForeignPermits: true }, NOW), 'permit');
+  // Both are the owner's choice: a permit demand is kept unless they skip it, an AI interview dropped unless they allow it.
+  assert.equal(dropReason({ ...job, description: 'You must be authorized to work in the US.' }, {}, NOW), null);
+  assert.equal(dropReason({ ...job, description: 'Start with an AI interview.' }, { skipAiInterviews: false }, NOW), null);
+});
+
+test('needsForeignPermit finds a required permit, residence or citizenship abroad, not one in Turkey or one waived', () => {
+  for (const s of [
+    'Are you currently based in Poland?',
+    'Are you currently legally authorized to work in Poland?',
+    'Legal eligibility to work in Portugal.',
+    'Candidates need the right to work in the UK',
+    'A valid EU work permit is required',
+    'US citizenship required',
+    'You must be located in the United States.',
+  ]) {
+    assert.equal(needsForeignPermit(s), true, s);
+  }
+  for (const s of [
+    'Are you authorized to work in Turkey?',
+    'Are you legally authorized to work in your country of residence?',
+    'No US work authorization needed.',
+    "You don't need a US work permit.",
+    'If you are located in the EU or UK visit our privacy policy.',
+    'You must be based in the UK or Europe.',
+    'You should be based in EU time zones.',
+    'We work with US citizens and companies.',
+  ]) {
+    assert.equal(needsForeignPermit(s), false, s);
+  }
 });
 
 test('onsiteElsewhere drops on-site or hybrid work in a Turkish city outside onsiteCities, and only when it is set', () => {
