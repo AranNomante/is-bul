@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import type { Contact } from './types.ts';
 
 /** A stored posting, for the lines on where to apply. */
 export interface SheetJob {
@@ -72,17 +73,55 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
 }
 
 /**
- * The sheet as `sheet.md` in the folder, links relative to it, and a few lines for the session to show instead of the whole
- * sheet: where to apply, what to upload, the email's address and subject, how many answers the owner decides, a link to the file.
+ * Answers are copied into forms as they stand: contact answers get their values, source notes and owner markers go. A question
+ * only the owner can answer keeps an empty answer.
  */
-export function sheetFiles(folder: string, rel: string, job?: SheetJob): { markdown: string; brief: string[] } {
+function pasteReady(markdown: string, contact: Contact): string {
+  const [first, ...last] = (contact.name ?? '').split(' ');
+  const fields: [RegExp, string | undefined][] = [
+    [/first name|given name/i, first],
+    [/last name|family name|surname/i, last.join(' ')],
+    [/e-?mail/i, contact.email],
+    [/phone/i, contact.phone],
+    [/linked ?in/i, contact.linkedin],
+    [/website|portfolio|blog/i, contact.website || contact.github],
+    [/github/i, contact.github],
+    [/name/i, contact.name],
+  ];
+  let heading = '';
+  return markdown
+    .split('\n')
+    .flatMap((raw) => {
+      const line = raw.replace(/\**OWNER DECIDES.*$/, '');
+      if (line !== raw && !/[\p{L}\p{N}]/u.test(line)) return [];
+      if (line.startsWith('#')) heading = line;
+      if (/^(Source|How|Add):/.test(line)) return [];
+      if (!/^from config\.json contact/i.test(line)) return [line];
+      return [fields.find(([re]) => re.test(heading))?.[1] || ''];
+    })
+    .join('\n');
+}
+
+/** The questions (`###` headings) with nothing to paste under them: the owner answers those in the form. */
+function leftToOwner(form: string): string[] {
+  return form
+    .split(/^(?=#)/m)
+    .map((part) => part.match(/^### (.+)([\s\S]*)$/))
+    .flatMap((m) => (m && !m[2]?.trim() ? [(m[1] as string).trim()] : []));
+}
+
+/**
+ * The sheet as `sheet.md` in the folder, links relative to it, and a few lines for the session to show instead of the whole
+ * sheet: where to apply, what to upload, the email's address and subject, the questions left to the owner, a link to the file.
+ */
+export function sheetFiles(folder: string, rel: string, job?: SheetJob, contact: Contact = {}): { markdown: string; brief: string[] } {
   const head = applySheet(folder, rel, job);
   // Links relative to sheet.md; the Missing line keeps its command, which runs from the repository root.
   const missing = head.find((l) => l.startsWith('Missing:'));
   const full = applySheet(folder, '.', job)
     .filter((l) => !l.startsWith('Folder:'))
     .map((l) => (l.startsWith('Missing:') && missing ? missing : l.startsWith('--- ') ? `## ${l.slice(4)}` : l));
-  const markdown = `${full.join('\n')}\n`;
+  const markdown = pasteReady(`${full.join('\n')}\n`, contact);
   const brief = head.slice(0, head.indexOf('') === -1 ? head.length : head.indexOf('')).filter((l) => !/^(Folder|To edit|To read):/.test(l));
   const read = (f: string) => {
     try {
@@ -96,11 +135,12 @@ export function sheetFiles(folder: string, rel: string, job?: SheetJob): { markd
   const subject = email.match(/^Subject:\s*(.+)$/m)?.[1]?.trim();
   if (to) brief.push(`Email: to ${to}${subject ? `, subject "${subject}"` : ''}`);
   const form = read('form.md');
-  // form.md's first line of text says whether a cover letter is asked and what to upload; a heading or the form's URL line may come before it.
-  const first = form.split('\n').find((l) => l.trim() && !/^\s*#/.test(l) && !FORM_URL.test(l))?.trim();
+  // The text before form.md's first question says whether a cover letter is asked and what to upload; the form's URL is shown above.
+  const intro = (form.split(/^### /m)[0] as string).split('\n');
+  const first = intro.map((l) => l.replace(/\bform\b[^\n:]{0,20}:[*_\s]*<?https?:\S+/i, '').trim()).find((l) => l && !l.startsWith('#'));
   if (first) brief.push(`What to send: ${first}`);
-  const decides = form.match(/OWNER DECIDES/g)?.length ?? 0;
-  if (decides) brief.push(`Owner decides: ${decides} answer${decides === 1 ? '' : 's'} in form.md`);
+  const left = leftToOwner(pasteReady(form, contact)).map((q) => (q.length > 80 ? `${q.slice(0, 77)}...` : q));
+  if (left.length) brief.push(`Yours to answer: ${left.join('; ')}`);
   brief.push(`Sheet: [sheet.md](${rel}/sheet.md)`);
   return { markdown, brief };
 }

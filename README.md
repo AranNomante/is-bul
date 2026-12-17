@@ -14,7 +14,7 @@ Type `/apply` in Claude Code. It walks you through one round:
 
 1. **Find.** It fetches new postings, drops those that cannot fit (too old, a blocked company, a place you cannot work from, and so on) and scores the rest against your CV from 0 to 100. You get a table of the best matches, each linked to its application page, with how many questions the form asks when that is known.
 2. **Pick.** You say which ones to apply to, and which of them deserve a detailed check of their requirements or a tailored CV first.
-3. **Prepare.** Most applications go out with your general CV and a sheet of ready answers (both from `/cv`), which takes seconds and no model. Where a form asks something of its own, an agent writes those answers. For a posting you want tailored, it writes a CV, a cover letter, notes for you and the form answers, as Markdown and PDF; a second agent reads them as the hiring manager would, and its edits are applied once.
+3. **Prepare.** Most applications go out with your general CV and a sheet of ready answers (both from `/cv`), which takes seconds and no model. It reads every posting's form first, and where a form asks something of its own, an agent writes those answers. For a posting you want tailored, it writes a CV, a cover letter, notes for you and the form answers, as Markdown and PDF; a second agent reads them as the hiring manager would, and its edits are applied once.
 4. **Apply.** You open the link, upload the files, copy the answers and send the application yourself. Say which ones you sent, and it marks them as applied so they do not come back.
 
 It waits for your answer before every step and never sends anything itself.
@@ -47,7 +47,7 @@ is-bul sorts jobs into three lanes:
 | `diploma` | Other work your degrees qualify you for, career changes included. |
 | `easy` | Remote work that truly needs no experience, such as support, language or data work. |
 
-`/apply core` runs one lane; `/apply` runs all three. `/profile` picks the job-title words of each lane from your CV and answers; you can change them in `config.json`. A lane with an empty list is turned off.
+`/apply core` runs one lane; `/apply` runs all three. A run with a lane never touches the others: their postings keep waiting, and `fetch` counts them per lane. `/profile` picks the job-title words of each lane from your CV and answers; you can change them in `config.json`, and at the next `fetch` postings not scored yet move to their new lane. A lane with an empty list is turned off, and its unscored postings are deleted.
 
 ### Commands
 
@@ -72,14 +72,15 @@ A `<posting>` is the id from the last column of is-bul's tables (such as `greenh
 
 ### What you get
 
-For each tailored posting, a folder `out/<id>/` (every `:` in the id becomes `_`):
+For each posting you apply to, a folder `out/<id>/` (every `:` in the id becomes `_`) with the files it needs:
 
 | File | What it is |
 |---|---|
+| `sheet.md` | What you apply from: the link, the files to upload and every answer ready to copy, your contact details filled in. |
 | `<Name>-CV.pdf` (from `cv.md`) | Your CV, reordered and reworded for this posting. No made-up claims: only facts from your CV and what you told `/profile`. At most two pages. |
 | `<Name>-Cover-Letter.pdf` (from `cover-letter.md`) | 250 to 400 words. Left out when the form has no place for one. |
 | `notes.md` | For you only: which requirements you meet, how the gaps were handled, and what to check before sending. |
-| `form.md` | Suggested answers to the application form, when there is one. Questions only you can answer say `OWNER DECIDES`. |
+| `form.md` | Suggested answers to the application form, when there is one. Questions only you can answer are left empty. |
 | `email.txt` | For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first), to send from your own mail. Without an address you apply on kariyer.net. |
 | `interview.md` | Written by `/interview`, for you only: your prep pack for this posting's interview. |
 | `followup.md` | Written by `/outcome silent` when an application has had no news for 14 days: a follow-up email for you to edit and send. |
@@ -104,16 +105,17 @@ Fetching, filtering and tracking use no model. Each other step runs on the model
 | Score 10 new postings | Haiku 5.5 | $0.01–0.02 |
 | Check one posting | Sonnet 5.5 | $0.12–0.18 |
 | Prepare an application with the general CV | none | $0 |
+| Write the answers one form asks | Opus 5.5 | $0.16 |
 | Tailor one application | Opus 5.5 | $0.40–0.50 |
 | Review it once, then apply the edits | Sonnet 5.5 | $0.35 |
 
-The session that runs the round costs more than all of these: in three rounds on 2026-12-17 it was 61% of $14.90, for three tailored applications. Version 0.9.0 was built to cut that; it is not measured yet. On a Claude subscription this counts toward your usage limits instead.
+The session that runs the round costs more than all of these. On 2026-12-17 a round that sent 8 applications with the general CV cost about $3.50, $2.27 of it the session; three tailored applications had cost $14.90. On a Claude subscription this counts toward your usage limits instead.
 
 ### Settings
 
 - `tercihler.md` (Turkish for "preferences"): what you want, in plain words. The agents read it. Edit it, or run `/profile` again.
 - `profile/profile.md`: the facts every check and CV relies on. Run `/profile new-cv.pdf` when your CV changes.
-- `config.json`: what the code reads: your contact details for the PDFs, the lane words, search keywords, the searches to run on kariyer.net, freehire and LinkedIn (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; leave the last empty to skip LinkedIn), the companies to watch on Greenhouse, Lever and Ashby, the companies and countries to block, `onsiteCities` (the Turkish cities where you take on-site or hybrid work, such as `["izmir"]`; `[]` for remote only; leave it out to keep on-site postings in every city), and `application.skipVideoForms` (skip postings that ask for a video answer). `config.example.json` shows its shape.
+- `config.json`: what the code reads: your contact details for the PDFs, the lane words, search keywords, the searches to run on kariyer.net, freehire and LinkedIn (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; leave the last empty to skip LinkedIn), the companies to watch on Greenhouse, Lever and Ashby, the companies and countries to block, `onsiteCities` (the Turkish cities where you take on-site or hybrid work, such as `["izmir"]`; `[]` for remote only; leave it out to keep on-site postings in every city), and `application.skipVideoForms` (skip postings that ask for a video, even as an option). `config.example.json` shows its shape.
 
 ### What is filtered out first
 
@@ -181,7 +183,7 @@ Claude Code'da `/apply` yaz. Seni bir turdan geçirir:
 
 1. **Bul.** Yeni ilanları çeker, uymayacak olanları eler (çok eski, engellenmiş bir şirket, çalışamayacağın bir yer gibi) ve kalanları CV'ne göre 0 ile 100 arasında puanlar. En iyi eşleşmeleri bir tabloda görürsün; her biri başvuru sayfasına bağlıdır ve biliniyorsa formun kaç soru sorduğu yazar.
 2. **Seç.** Hangilerine başvuracağını, hangileri için önce şartların ayrıntılı kontrolünü ya da özel bir CV istediğini söylersin.
-3. **Hazırla.** Başvuruların çoğu genel CV'n ve hazır cevaplar sayfasıyla gider (ikisi de `/cv`'den); bu saniyeler sürer ve model kullanmaz. Form kendine özgü bir şey soruyorsa o cevapları bir agent yazar. Özel CV istediğin ilan için bir CV, bir ön yazı, sana notlar ve form cevapları yazar (Markdown ve PDF); ikinci bir agent bunları işe alım yöneticisi gözüyle okur, önerdiği düzeltmeler bir kez uygulanır.
+3. **Hazırla.** Başvuruların çoğu genel CV'n ve hazır cevaplar sayfasıyla gider (ikisi de `/cv`'den); bu saniyeler sürer ve model kullanmaz. Önce her ilanın formunu okur; form kendine özgü bir şey soruyorsa o cevapları bir agent yazar. Özel CV istediğin ilan için bir CV, bir ön yazı, sana notlar ve form cevapları yazar (Markdown ve PDF); ikinci bir agent bunları işe alım yöneticisi gözüyle okur, önerdiği düzeltmeler bir kez uygulanır.
 4. **Başvur.** Linki açar, dosyaları yükler, cevapları kopyalar ve başvuruyu kendin gönderirsin. Hangilerini gönderdiğini söyle; onları "başvuruldu" diye işaretler, bir daha karşına çıkmazlar.
 
 Her adımdan önce cevabını bekler, hiçbir şeyi kendisi göndermez.
@@ -214,7 +216,7 @@ is-bul işleri üç hatta ayırır:
 | `diploma` | Diplomalarının açtığı diğer işler, kariyer değişikliği dahil. |
 | `easy` | Gerçekten deneyim istemeyen uzaktan işler: destek, dil ya da veri işleri gibi. |
 
-`/apply core` tek bir hattı çalıştırır; `/apply` üçünü birden. Her hattın iş unvanı kelimelerini `/profile`, CV'nden ve cevaplarından seçer; `config.json` içinden değiştirebilirsin.
+`/apply core` tek bir hattı çalıştırır; `/apply` üçünü birden. Hat verilen bir tur diğerlerine dokunmaz: onların ilanları beklemeye devam eder, `fetch` de bekleyenleri hat hat sayar. Her hattın iş unvanı kelimelerini `/profile`, CV'nden ve cevaplarından seçer; `config.json` içinden değiştirebilirsin, henüz puanlanmamış ilanlar bir sonraki `fetch`'te yeni hattına geçer. Listesi boş olan hat kapalıdır ve puanlanmamış ilanları silinir.
 
 ### Komutlar
 
@@ -239,14 +241,15 @@ Claude Code içinde:
 
 ### Ne elde edersin
 
-Uyarlanan her ilan için bir `out/<id>/` klasörü (id'deki her `:` `_` olur):
+Başvurduğun her ilan için, gereken dosyalarla bir `out/<id>/` klasörü (id'deki her `:` `_` olur):
 
 | Dosya | Nedir |
 |---|---|
+| `sheet.md` | Başvururken açacağın sayfa: link, yüklenecek dosyalar ve kopyalanmaya hazır bütün cevaplar, iletişim bilgilerin doldurulmuş olarak. |
 | `<Ad-Soyad>-CV.pdf` (`cv.md`'den) | Bu ilana göre yeniden sıralanmış ve yazılmış CV'n. Uydurma yok: yalnızca CV'ndeki bilgiler ve `/profile`'a söylediklerin. En fazla iki sayfa. |
 | `<Ad-Soyad>-Cover-Letter.pdf` (`cover-letter.md`'den) | 250 ile 400 kelime arası. Formda ön yazı yeri yoksa yazılmaz. |
 | `notes.md` | Yalnızca senin için: karşıladığın şartlar, eksiklerin nasıl ele alındığı ve göndermeden önce bakılacaklar. |
-| `form.md` | Varsa başvuru formu için önerilen cevaplar. Yalnızca senin cevaplayabileceğin sorularda `OWNER DECIDES` yazar. |
+| `form.md` | Varsa başvuru formu için önerilen cevaplar. Yalnızca senin cevaplayabileceğin sorular boş bırakılır. |
 | `email.txt` | kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) kendi e-postandan göndereceğin bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
 | `interview.md` | `/interview` yazar, yalnızca senin için: bu ilanın mülakatı için hazırlık dosyan. |
 | `followup.md` | Bir başvurudan 14 gündür haber gelmediğinde `/outcome silent` yazar: düzenleyip kendin göndereceğin bir hatırlatma e-postası. |
@@ -271,16 +274,17 @@ Genel bir bakış için `node src/cli.ts report`, `out/dashboard.html` dosyasın
 | 10 yeni ilanı puanlamak | Haiku 5.5 | $0,01–0,02 |
 | Bir ilanı kontrol etmek | Sonnet 5.5 | $0,12–0,18 |
 | Genel CV ile bir başvuru hazırlamak | yok | $0 |
+| Bir formun sorduğu cevapları yazmak | Opus 5.5 | $0,16 |
 | Bir başvuruyu uyarlamak | Opus 5.5 | $0,40–0,50 |
 | Bir kez gözden geçirip düzeltmeleri uygulamak | Sonnet 5.5 | $0,35 |
 
-Turu yürüten oturum bunların hepsinden fazla tutar: 17 Aralık 2026'daki üç turda, üç uyarlanmış başvuru için harcanan $14,90'ın %61'i oturumundu. 0.9.0 sürümü bunu azaltmak için yapıldı; henüz ölçülmedi. Claude aboneliğinde bunlar para yerine kullanım limitinden düşer.
+Turu yürüten oturum bunların hepsinden fazla tutar. 17 Aralık 2026'da genel CV ile 8 başvuru gönderilen bir tur yaklaşık $3,50 tuttu, bunun $2,27'si oturumundu; üç uyarlanmış başvuru ise $14,90 tutmuştu. Claude aboneliğinde bunlar para yerine kullanım limitinden düşer.
 
 ### Ayarlar
 
 - `tercihler.md`: ne istediğin, düz cümlelerle. Agent'lar okur. Düzenle ya da `/profile`'ı yeniden çalıştır.
 - `profile/profile.md`: her kontrolün ve CV'nin dayandığı bilgiler. CV'n değişince `/profile yeni-cv.pdf` çalıştır.
-- `config.json`: kodun okuduğu ayarlar: PDF'ler için iletişim bilgilerin, hat kelimeleri, arama kelimeleri, kariyer.net, freehire ve LinkedIn'de yapılacak aramalar (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; LinkedIn istemiyorsan sonuncuyu boş bırak), Greenhouse, Lever ve Ashby'de izlenen şirketler, engellenen şirketler ve ülkeler, `onsiteCities` (yerinde ya da hibrit çalışmayı kabul ettiğin Türkiye şehirleri, örneğin `["izmir"]`; yalnızca uzaktan için `[]`; her şehirdeki yerinde ilanları tutmak için hiç yazma), video cevap isteyen ilanları atlamak için `application.skipVideoForms`. Şekli `config.example.json` içinde.
+- `config.json`: kodun okuduğu ayarlar: PDF'ler için iletişim bilgilerin, hat kelimeleri, arama kelimeleri, kariyer.net, freehire ve LinkedIn'de yapılacak aramalar (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; LinkedIn istemiyorsan sonuncuyu boş bırak), Greenhouse, Lever ve Ashby'de izlenen şirketler, engellenen şirketler ve ülkeler, `onsiteCities` (yerinde ya da hibrit çalışmayı kabul ettiğin Türkiye şehirleri, örneğin `["izmir"]`; yalnızca uzaktan için `[]`; her şehirdeki yerinde ilanları tutmak için hiç yazma), isteğe bağlı bile olsa video isteyen ilanları atlamak için `application.skipVideoForms`. Şekli `config.example.json` içinde.
 
 ### Önce neler elenir
 

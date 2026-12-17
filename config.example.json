@@ -23,7 +23,12 @@
       "(staff|principal|senior|lead) engineer",
       "developer",
       "yazılım (mühendisi|geliştir\\p{L}*|uzmanı)",
-      "geliştirici"
+      "geliştirici",
+      "(ai|artificial intelligence|ml|machine learning|llm|genai|data)(?![\\p{L}\\p{N}])(?! cent).{0,30} (engineer(ing)?|developer|architect)",
+      "(engineer|architect)[^a-z]{1,4}(ai|llm|genai)",
+      "yapay zek[aâ]",
+      "veri mühendis\\p{L}*",
+      "software development engineer(?! in test)"
     ],
     "diploma": [
       "engineer",

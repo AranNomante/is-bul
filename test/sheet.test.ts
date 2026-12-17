@@ -70,7 +70,7 @@ test('sheetFiles writes the sheet with links relative to the folder and keeps a 
     'cover-letter.md': 'Dear Acme',
     'email.md': 'To: hr@acme.example',
     'email.txt': 'To: hr@acme.example\nSubject: Application: Backend Engineer\nAttach: Ada-Lovelace-CV.pdf\n\nHello',
-    'form.md': '# Form: Acme\nForm: https://jobs.ashbyhq.com/acme/1/application\n\nUpload the CV at https://jobs.ashbyhq.com/acme/1/application.\n1. Notice period: OWNER DECIDES\n2. Start date: OWNER DECIDES',
+    'form.md': '# Form: Acme\nForm: https://jobs.ashbyhq.com/acme/1/application\n\nUpload the CV at https://jobs.ashbyhq.com/acme/1/application.\n\n### Why Acme?\nBecause.\n\n### Street address (required)\n\n### Start date\nOWNER DECIDES: pick a day.\n\n## Check before sending\n- Read the terms.',
     'notes.md': '## Check before sending\n- Confirm the dates.',
   };
   withFolder('ashby_acme_1', files, (folder) => {
@@ -89,7 +89,7 @@ test('sheetFiles writes the sheet with links relative to the folder and keeps a 
       'Missing: the cover letter PDF; make them with node src/cli.ts pdf ashby:acme:1',
       'Email: to hr@acme.example, subject "Application: Backend Engineer"',
       'What to send: Upload the CV at https://jobs.ashbyhq.com/acme/1/application.',
-      'Owner decides: 2 answers in form.md',
+      'Yours to answer: Street address (required); Start date',
       'Sheet: [sheet.md](out/ashby_acme_1/sheet.md)',
     ]);
   });
@@ -112,5 +112,24 @@ test("applySheet sends the owner to the employer's page, names the source, and s
     assert.doesNotMatch(text, /No cover letter/);
     writeFileSync(join(folder, 'form.md'), 'Cover letter: not asked.');
     assert.doesNotMatch(applySheet(folder, 'out/freehire_x', found).join('\n'), /--- answers\.md/);
+  });
+});
+
+test('sheetFiles fills contact answers and drops source notes and owner markers', () => {
+  const form = '# Form: Acme\n\nCover letter: not asked. Form: https://acme.example/apply\n\n### First Name\nFrom config.json contact.\n\n### Surname\nFrom config.json contact.\n\n### Email\nFrom config.json contact.\n\n### Phone\nFrom config.json contact.\n\n### City\nSpringfield\nSource: profile.';
+  withFolder('ashby_acme_1', { 'form.md': form }, (folder) => {
+    const { markdown, brief } = sheetFiles(folder, 'out/ashby_acme_1', job, { name: 'Ada Lovelace', email: 'ada@acme.example' });
+    assert.match(markdown, /### First Name\nAda\n/);
+    assert.match(markdown, /### Surname\nLovelace\n/);
+    assert.match(markdown, /### Email\nada@acme\.example\n/);
+    assert.doesNotMatch(markdown, /Source:|config\.json/);
+    // A detail that config.json does not hold is the owner's to fill in, not a placeholder to copy.
+    assert.ok(brief.includes('Yours to answer: Phone'));
+    assert.ok(brief.includes('What to send: Cover letter: not asked.'));
+  });
+  const answers = '### Years with each tool\n- Node.js: 6\n- OWNER DECIDES: Docker\n\n### Why this role?\nI build backends.\nAdd: one sentence on the company.\n\nNotice period: OWNER DECIDES';
+  withFolder('ashby_acme_2', { 'answers.md': answers }, (folder) => {
+    const { markdown } = sheetFiles(folder, 'out/ashby_acme_2', job);
+    assert.match(markdown, /- Node\.js: 6\n\n### Why this role\?\nI build backends\.\n\nNotice period: \n/);
   });
 });

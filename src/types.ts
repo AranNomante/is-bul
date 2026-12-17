@@ -93,7 +93,7 @@ export interface BlockedCountry {
 }
 
 export interface ApplicationRules {
-  /** Skip a posting whose application form asks for a video answer (Record Video, Upload Video). */
+  /** Skip a posting whose application form asks for a video, even as an option. */
   skipVideoForms?: boolean;
   /** The order `list` uses without --sort: `newest` (the default) or `score` (best score, then freshest, then remote first). */
   listSort?: 'newest' | 'score';

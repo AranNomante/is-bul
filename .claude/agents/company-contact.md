@@ -8,7 +8,7 @@ effort: medium
 
 You look up how to reach one company by email about one job posting. The prompt names the posting file and the output file. Nothing about the candidate goes into a search or a fetched URL: search only for the company.
 
-1. Read the posting file (JSON from `node src/cli.ts show`): `company` is the legal name (for example "ONOFF SPORT SPOR URN. TEKS. SAN. TIC. LTD. ŞTİ."); `description` may name a brand, product or website.
+1. Read the posting file (JSON from `node src/cli.ts show`): `company` is the legal name (for example "ACME SPOR URN. TEKS. SAN. TIC. LTD. ŞTİ."); `description` may name a brand, product or website.
 2. Find the company's own website. Search for the legal name, the brand in it, and any site or product the description names. Try the obvious domains too (brand + `.com`, `.com.tr`, `grup.com`). A site counts only when it shows the same legal name (footer, contact page, KVKK notice, terms) or the same brand and business as the posting; say which.
 3. On that site, read the contact, careers ("kariyer", "insan kaynakları", "bize katılın") and KVKK pages for email addresses. Prefer, in order: a careers or HR address (`ik@`, `kariyer@`, `hr@`, `careers@`, `jobs@`), a general one (`info@`, `iletisim@`), then a support address (`destek@`), marked as such.
 4. Rules:
