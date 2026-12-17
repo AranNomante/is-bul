@@ -41,7 +41,7 @@ Then `cv.md` is the owner's general CV, sent unchanged to this posting: suggest 
 
 ## When the prompt starts with `General`
 
-Then there is no posting: `cv-tailor` wrote one general CV the owner keeps on LinkedIn and sends where no tailored one is worth it. The prompt reads `General. Focus: <role or none>. Language: <English or Turkish>. CV text: <file or none>. Output folder: <folder>.` Read as above, without a posting or form; the folder holds `cv.md` and `notes.md` only. Everything above holds, with these changes:
+Then there is no posting: `cv-tailor` wrote one general CV the owner keeps on LinkedIn and sends where no tailored one is worth it. The prompt reads `General. Focus: <role or none>. Language: <English or Turkish>. CV text: <file or none>. Output folder: <folder>.` Read as above, without a posting or form; the folder holds `cv.md`, `answers.md` and `notes.md`, and you review `cv.md`. Everything above holds, with these changes:
 
 - Read it as a hiring manager or recruiter for the focus would, skimming a LinkedIn applicant or a search result: for `none`, the kind of role the CV's summary names, which should match the targets in `tercihler.md`. Judge the summary and the first bullets of the newest role against what such roles usually need first, and whether the CV reads as one clear kind of candidate.
 - No cover letter, letter or email checks; edits go to `cv.md` only.

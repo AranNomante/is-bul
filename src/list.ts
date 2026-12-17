@@ -1,8 +1,14 @@
 export interface ListRow {
   id: string;
+  source: string;
   company: string;
   title: string;
+  /** The posting on its employer's own board when that is known, else the source's page. */
   url: string;
+  /** 1 when `url` leads to the application; 0 when the owner has to find it behind the source's sign-in or redirect. */
+  direct: number;
+  /** Required form questions beyond the usual fields, or null when unknown. */
+  apply_questions: number | null;
   status: string;
   lane: string;
   score: number;
@@ -37,12 +43,21 @@ export function shortSummary(s: string): string {
   return first.length > 160 ? `${first.slice(0, 157).trimEnd()}...` : first;
 }
 
-/** A numbered Markdown table, ready to show the owner as it is. */
+/** What applying takes: a kariyer.net application goes by email, and a posting without a direct link needs the owner's. */
+export function formLabel(r: Pick<ListRow, 'source' | 'direct' | 'apply_questions'>): string {
+  if (r.source === 'kariyer') return 'email';
+  if (!r.direct) return 'your link';
+  return r.apply_questions === null ? 'direct' : `${r.apply_questions} question${r.apply_questions === 1 ? '' : 's'}`;
+}
+
+/** A numbered Markdown table, ready to show the owner as it is; each posting's name is its link. */
 export function listTable(rows: ListRow[]): string {
-  const lines = ['| # | Score | Verdict | Posting | Remote | Age | Summary | Id |', '|---|---|---|---|---|---|---|---|'];
+  const lines = ['| # | Score | Verdict | Posting | Form | Remote | Age | Summary | Id |', '|---|---|---|---|---|---|---|---|---|'];
   rows.forEach((r, i) => {
     const age = `${r.age_days}d${r.age_days > OLD_DAYS ? ' (old)' : ''}`;
-    lines.push(`| ${i + 1} | ${r.score} | ${r.verdict} | ${cell(`${r.company} - ${r.title}`)} | ${r.remote} | ${age} | ${cell(shortSummary(r.summary))} | ${r.id} |`);
+    const name = cell(`${r.company} - ${r.title}`).replace(/[[\]]/g, '\\$&');
+    const url = r.url.replace(/[()|\s]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+    lines.push(`| ${i + 1} | ${r.score} | ${r.verdict} | [${name}](${url}) | ${formLabel(r)} | ${r.remote} | ${age} | ${cell(shortSummary(r.summary))} | ${r.id} |`);
   });
   return lines.join('\n');
 }

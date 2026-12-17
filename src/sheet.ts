@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 /** A stored posting, for the lines on where to apply. */
@@ -7,7 +7,18 @@ export interface SheetJob {
   company: string;
   title: string;
   url: string;
+  /** The posting on its employer's own board, when `url` is another site's page for it. */
+  apply_url?: string | null;
   status: string;
+}
+
+/**
+ * Whether a folder without a cover letter means its form asks for none. A general CV from /cv (out/general*) never has one, and
+ * an application sent with it and its answers.md may go to a form nobody read.
+ */
+export function claimsNoLetter(folder: string): boolean {
+  const has = (f: string) => existsSync(join(folder, f));
+  return has('cv.md') && !has('cover-letter.md') && !has('answers.md') && !basename(folder).startsWith('general');
 }
 
 /**
@@ -26,14 +37,16 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
   const lines: string[] = [];
   const form = read('form.md');
   const formUrl = form.match(FORM_URL)?.[1];
-  if (job) lines.push(`${job.company} - ${job.title}`, `Apply at: ${job.url}`);
-  if (formUrl && formUrl !== job?.url) lines.push(`Form: ${formUrl}`);
+  const applyAt = job?.apply_url || job?.url;
+  if (job) lines.push(`${job.company} - ${job.title}`, `Apply at: ${applyAt}`);
+  if (job && applyAt !== job.url) lines.push(`Found on: ${job.url}`);
+  if (formUrl && formUrl !== applyAt) lines.push(`Form: ${formUrl}`);
   lines.push(`Folder: [${rel}/](${rel}/)`);
   const pdfs = files.filter((f) => f.endsWith('.pdf'));
   const groups: [string, string[]][] = [
     ['Upload', pdfs],
     ['To edit', ['cv.md', 'cover-letter.md', 'email.md'].filter(has)],
-    ['To read', ['form.md', 'notes.md', 'email.txt'].filter(has)],
+    ['To read', ['form.md', 'answers.md', 'notes.md', 'email.txt'].filter(has)],
   ];
   for (const [label, names] of groups) if (names.length) lines.push(`${label}: ${links(names)}`);
   const missing = [
@@ -42,11 +55,13 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
     has('email.md') && !has('email.txt') && 'email.txt',
   ].filter(Boolean);
   if (missing.length) lines.push(`Missing: ${missing.join(', ')}; make them with node src/cli.ts pdf ${job?.id ?? rel}`);
-  // A general CV from /cv (out/general*) never has a cover letter.
-  if (has('cv.md') && !has('cover-letter.md') && !basename(folder).startsWith('general')) lines.push('No cover letter: the form does not ask for one');
+  if (claimsNoLetter(folder)) lines.push('No cover letter: the form does not ask for one');
   const email = read('email.txt');
   if (email) lines.push('', '--- email.txt, to send from your own mail', email);
   if (form) lines.push('', '--- form.md', form);
+  // With form.md, the answers written for this very form come first and are enough.
+  const answers = form ? '' : read('answers.md');
+  if (answers) lines.push('', '--- answers.md, ready answers for what forms usually ask', answers);
   // cv-tailor writes the notes in the owner's summary language: "Check before sending" or "Göndermeden önce kontrol et".
   const check = read('notes.md')
     .match(/^##+\s*(?:check before sending|göndermeden\b)[^\n]*\n([\s\S]*?)(?=^##?\s|(?![\s\S]))/im)?.[1]

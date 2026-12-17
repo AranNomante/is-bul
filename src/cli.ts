@@ -1,9 +1,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openDb, ROOT, twinLookup } from './db.ts';
 import { LANES, saveEvaluations, VERDICTS } from './evals.ts';
-import { dropReason, screen, type SkipReason } from './filter.ts';
+import { dropReason, keepLocation, screen, type SkipReason } from './filter.ts';
 import { guard } from './guard.ts';
 import { getStatus } from './http.ts';
 import { appliedPostings } from './inbox.ts';
@@ -12,9 +12,9 @@ import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup }
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, markdownToPdf, parseCheck, pdfPages, sourceCvPath } from './pdf.ts';
 import { type ListRow, listTable, ORDER } from './list.ts';
 import { renderDashboard, reportData, STATUSES } from './report.ts';
-import { applySheet, type SheetJob, sheetFiles } from './sheet.ts';
+import { applySheet, claimsNoLetter, type SheetJob, sheetFiles } from './sheet.ts';
 import { type Alive, aliveRequest, judgeAlive } from './sources/alive.ts';
-import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, OWNER_LINK_SOURCES } from './sources/forms.ts';
+import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, openQuestions, OWNER_LINK_SOURCES } from './sources/forms.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { parseWebResults } from './sources/websearch.ts';
@@ -32,7 +32,8 @@ const USAGE = `is-bul (run from the repository root)
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
   node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--batches 1] [--chars 3500] [--flagged] [--out <file>]
-      Untriaged postings as JSON, most relevant first; flagged postings only with --flagged, after the owner allows it.
+      Untriaged postings as JSON, most relevant first, a direct application link counting like one keyword in the title;
+      flagged postings only with --flagged, after the owner allows it.
       A description over --chars loses its boilerplate lines first, then keeps its opening and the later lines that name
       requirements, location or pay; "[...]" marks a gap. --batches N writes up to N files of --limit postings each, to
       --out with {n} for the batch number (data/tmp/batch-{n}.json), and no file for an empty batch.
@@ -46,11 +47,13 @@ const USAGE = `is-bul (run from the repository root)
       Store evaluations: each file a JSON array, or one object. --check marks detailed checks (job-checker): a check
       replaces a triage and keeps the triage's score and verdict beside it; a triage never replaces a check.
       --out then writes the saved postings as show --out does, with the new evaluation.
-  node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--sort newest|score] [--table|--json]
+  node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--direct] [--sort newest|score] [--table|--json]
       Evaluated postings, newest first and best score first among equal ages (--sort score: best score first, then
       freshest, then remote before on-site; without --sort, config.json's application.listSort), with each posting's age in days (since first published, or first seen when
-      the source gives no date); --days counts back from the evaluation date. --table prints a numbered Markdown table,
-      postings over 30 days old marked.
+      the source gives no date); --days counts back from the evaluation date. --table prints a numbered Markdown table with
+      each posting's link, postings over 30 days old marked; its Form column says what applying takes: how many questions the
+      form requires beyond name, contact details and CV, "direct" when that is unknown, "email", or "your link" when the owner
+      has to find the form behind the source's sign-in. --direct leaves those last ones out and counts them.
   node src/cli.ts status <id> [<id>...] <status> [--note "..."]
       Track applications. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped|closed.
       The first time a posting is marked applied, the date is kept for outcome --silent.
@@ -73,7 +76,8 @@ const USAGE = `is-bul (run from the repository root)
       domains it links to. A .html file is the HTML part, any other the plain text. Only files in data/tmp, and they
       are deleted after reading: no mail text stays on disk.
   node src/cli.ts alive <id|url> [<id|url>...]
-      One request per posting to its source: prints open, closed or unknown with the reason. On a clear closed signal
+      One request per posting to its source, and one to its employer's page when freehire gave it: prints open, closed or
+      unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice, freehire's closed date) a posting not yet
       acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403; HN, Remotive, Remote OK and LinkedIn have
       no check.
@@ -87,12 +91,13 @@ const USAGE = `is-bul (run from the repository root)
       is missing, how many of those require it, and all postings where it is missing; most good-fit postings first.
   node src/cli.ts form <id> [<id>...] [--out <file>] [--url <form url>]
       The application form's questions as JSON: Greenhouse from its Job Board API, Lever from the posting's apply page,
-      Recruitee from its careers API; --url names the form a posting's apply link led to (one posting only). For several,
-      --out names the files with {id}. Himalayas, LinkedIn and freehire postings print "Owner link": their apply needs a
-      sign-in, so the owner pastes the real link (then --url). Other forms print "No form API" with the URL to read in the browser.
+      Recruitee from its careers API; with --out it prints the ones that need an answer written. --url names the form a
+      posting's apply link led to (one posting only) and is kept as the posting's link, except for Himalayas. For several,
+      --out names the files with {id}. Himalayas, LinkedIn and freehire postings without a direct link print "Owner link":
+      their apply needs a sign-in, so the owner pastes the real link (then --url). Other forms print "No form API" with the URL.
   node src/cli.ts use-general <id> [<id>...] [--from out/general] [--force]
-      Copies the general CV's cv.md (from /cv) into each posting's out/<id>/ folder, for an application without a
-      tailored CV; an existing cv.md is kept unless --force.
+      Copies the general CV's cv.md and its ready form answers, answers.md (both from /cv), into each posting's out/<id>/
+      folder, for an application without a tailored CV; an existing cv.md is kept unless --force.
   node src/cli.ts cv-text [--out data/tmp/cv.txt]
       The CV PDF named on profile/profile.md's "Source CV:" line, as text (pdftotext -layout), for cv-tailor.
   node src/cli.ts pdf <id|folder> [<id|folder>...] [--sheet]
@@ -100,7 +105,7 @@ const USAGE = `is-bul (run from the repository root)
       contact details filled from config.json, leftover brackets and TODOs and a CV over two pages flagged;
       email.md, if there, to email.txt with the same contact details; prints where to apply and what to send.
       Needs pandoc and Chrome or Edge; with pdftotext it also reads the CV PDF back and reports what an ATS would lose.
-      --sheet then runs sheet --save on them, in the same call.
+      --sheet then runs sheet --save on them, in the same call, and prints here only what needs fixing.
   node src/cli.ts sheet <id|folder> [<id|folder>...] [--save]
       What to send and where, read-only: the posting and form URLs, the folder's files as Markdown links (to upload, edit
       and read), missing PDFs, email.txt, form.md and the "check before sending" part of notes.md. --save writes it to
@@ -143,6 +148,7 @@ const { values: opts, positionals: args } = parseArgs({
     url: { type: 'string' },
     sheet: { type: 'boolean' },
     save: { type: 'boolean' },
+    direct: { type: 'boolean' },
   },
 });
 for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
@@ -153,6 +159,11 @@ if (opts.sort !== undefined && !Object.hasOwn(ORDER, opts.sort)) fail(`--sort mu
 
 const db = openDb();
 const now = () => new Date().toISOString();
+
+/** SQL, 1 or 0 for a row of `jobs j`: its link leads to the application, so the owner need not find one. */
+const DIRECT = `(coalesce(j.apply_url, '') != '' OR j.source NOT IN (${OWNER_LINK_SOURCES.map((s) => `'${s}'`).join(', ')}))`;
+/** Sources whose posting URL is the employer's own page. */
+const EMPLOYER_PAGES = ['greenhouse', 'lever', 'ashby', 'websearch'];
 
 function int(value: string | undefined, fallback: number): number {
   if (value === undefined) return fallback;
@@ -202,15 +213,16 @@ function readConfig(): Config {
 /**
  * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder, no recorded event) that the
  * pre-filter now drops: older than MAX_AGE_DAYS, a blocked company, an AI interview, a blocked country, or on-site in a Turkish
- * city outside `onsiteCities`. They would only cost triage tokens.
+ * city outside `onsiteCities`; and, before triage only, a location out of reach. They would only cost triage tokens.
  */
 function removeDropped(config: Config): string {
   const rows = (
     db
-      .prepare(`SELECT id, source, company, url, description, location, remote, posted_at FROM jobs
+      .prepare(`SELECT id, status, source, company, url, description, location, remote, posted_at FROM jobs
       WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)`)
       .all() as unknown as {
       id: string;
+      status: string;
       source: RawJob['source'];
       company: string;
       url: string;
@@ -225,7 +237,7 @@ function removeDropped(config: Config): string {
   const delJob = db.prepare('DELETE FROM jobs WHERE id = ?');
   transaction(() => {
     for (const r of rows) {
-      const reason = dropReason({ ...r, postedAt: r.posted_at }, config);
+      const reason = dropReason({ ...r, postedAt: r.posted_at }, config) ?? (r.status === 'new' && !keepLocation(r.location, r.remote) ? 'location' : null);
       // A tailored posting stays until the owner records what they did with it.
       if (!reason || existsSync(outFolder(r.id))) continue;
       delEval.run(r.id);
@@ -268,12 +280,30 @@ async function fetchAll(): Promise<void> {
     }
     added += storeJobs(config, o.key, o.jobs, ts);
   }
-  reportPending(added, removeDropped(config));
+  const removed = removeDropped(config);
+  await completeRecruiteeLinks();
+  reportPending(added, removed);
+}
+
+/**
+ * freehire knows a Recruitee offer by its id, but the offer's page goes by a slug that only Recruitee's careers API gives: one
+ * request per new posting. A link that could not be completed (a closed offer, say) is tried again at the next fetch.
+ */
+async function completeRecruiteeLinks(): Promise<void> {
+  const rows = db
+    .prepare(`SELECT id, apply_url FROM jobs WHERE status IN ('new', 'evaluated', 'saved') AND apply_url LIKE 'https://%.recruitee.com/o/%'`)
+    .all() as unknown as { id: string; apply_url: string }[];
+  const setUrl = db.prepare('UPDATE jobs SET apply_url = ? WHERE id = ?');
+  await mapLimit(rows.filter((r) => /\/o\/\d+$/.test(r.apply_url)), 4, async (r) => {
+    const read = await fetchRecruiteeQuestions(r.apply_url).catch(() => null);
+    if (read) setUrl.run(read.formUrl.replace(/\/c\/new$/, ''), r.id);
+  });
 }
 
 /**
  * Stores one source's postings: the integrity check, the pre-filter, then a new row, a filled-in description, or a twin
- * row's extra city. Prints the source's counts and returns how many postings are new.
+ * row's extra city; a row without an employer link takes one from a later fetch or a twin. Prints the source's counts and
+ * returns how many postings are new.
  */
 function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string): number {
   const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
@@ -281,12 +311,16 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
   const twinOf = twinLookup(db);
   const addCity = db.prepare('UPDATE jobs SET location = ? WHERE id = ?');
   const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
+  // Never on a Himalayas posting (its API terms), nor over a link the owner gave.
+  const addLink = db.prepare(`UPDATE jobs SET apply_url = ?, apply_questions = ?
+    WHERE id = ? AND source IN ('freehire', 'linkedin') AND coalesce(apply_url, '') = ''`);
   // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
   const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ?, flags = ? WHERE id = ?');
   const dropEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
   const insert = db.prepare(`INSERT INTO jobs
-    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen, flags)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen, flags,
+      apply_url, apply_questions)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const logRun = db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
     ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run`);
 
@@ -307,8 +341,10 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
       kept++;
       const id = `${job.source}:${job.externalId}`;
       const old = stored.get(id) as { description: string; status: string } | undefined;
+      const page = job.applyUrl ?? (EMPLOYER_PAGES.includes(job.source) ? job.url : null);
       if (old) {
         touch.run(ts, id);
+        if (page) addLink.run(page, job.applyQuestions ?? null, id);
         // Only a description that extends the stored one counts as filled in, not an edited one.
         if (job.description.length > old.description.length && job.description.startsWith(old.description)) {
           // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
@@ -320,9 +356,10 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
         continue;
       }
       const key = dedupeKey(job.company, job.title);
-      const twin = twinOf(key);
+      const twin = twinOf(key, page !== null);
       if (twin) {
         touch.run(ts, twin.id);
+        if (page) addLink.run(page, job.applyQuestions ?? null, twin.id);
         const cities = mergeLocations(twin.location, job.location);
         if (cities !== twin.location) addCity.run(cities, twin.id);
         duplicates++;
@@ -345,6 +382,8 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
         ts,
         ts,
         flags.join('; '),
+        job.applyUrl ?? null,
+        job.applyQuestions ?? null,
       );
       fresh++;
     }
@@ -363,9 +402,10 @@ function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string
 
 /** The postings waiting for triage, the flagged ones listed first, after `fetch` or `websearch-save`. */
 function reportPending(added: number, removed: string): void {
-  const { n } = db
-    .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE e.job_id IS NULL AND j.status = 'new'`)
-    .get() as { n: number };
+  const { n, direct } = db
+    .prepare(`SELECT COUNT(*) AS n, coalesce(SUM(${DIRECT}), 0) AS direct FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
+      WHERE e.job_id IS NULL AND j.status = 'new'`)
+    .get() as { n: number; direct: number };
   const flagged = db
     .prepare(`SELECT j.id, j.company, j.title, j.flags FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
       WHERE e.job_id IS NULL AND j.status = 'new' AND j.flags != '' ORDER BY j.first_seen DESC`)
@@ -374,7 +414,7 @@ function reportPending(added: number, removed: string): void {
     console.log(`\nFLAGGED, left out of triage until the owner allows it (pending --flagged): ${flagged.length}`);
     for (const f of flagged) console.log(`  ${f.id} ${f.company} - ${f.title}: ${f.flags}`);
   }
-  console.log(`\n${added} new postings; ${n} waiting for triage${flagged.length ? `, ${flagged.length} of them flagged` : ''}.${removed}`);
+  console.log(`\n${added} new postings; ${n} waiting for triage, ${direct} of them with a direct link${flagged.length ? `, ${flagged.length} flagged` : ''}.${removed}`);
 }
 
 /** Stores the `web-posting-search` agent's results through the same check, pre-filter and dedupe as `fetch`. */
@@ -413,10 +453,11 @@ function pending(): void {
   const batches = int(opts.batches, 1);
   if (batches < 1) fail('--batches must be 1 or more');
   if (batches > 1 && !opts.out?.includes('{n}')) fail('--batches needs --out with {n} in the file name, e.g. --out data/tmp/batch-{n}.json');
+  // A direct link counts like one keyword in the title: the owner can apply to those without looking for the form.
   const query = db.prepare(`SELECT j.id, j.company, j.title, j.location, j.lane_hint AS laneHint, j.salary, j.posted_at AS postedAt, j.url, j.description
       FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
       WHERE e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1) AND (?4 OR j.flags = '')
-      ORDER BY j.relevance DESC, j.first_seen DESC
+      ORDER BY j.relevance + 3 * ${DIRECT} DESC, j.first_seen DESC
       LIMIT ?2 OFFSET ?3`);
   let total = 0;
   for (let n = 1; n <= batches; n++) {
@@ -501,27 +542,32 @@ function list(): void {
   const configured = existsSync(join(ROOT, 'config.json')) ? readConfig().application?.listSort : undefined;
   const sort = opts.sort ?? (configured && Object.hasOwn(ORDER, configured) ? configured : 'newest');
   const order = ORDER[sort as keyof typeof ORDER];
-  const rows = (
+  const all = (
     db
-      .prepare(`SELECT j.id, j.company, j.title, j.url, j.status, e.lane, e.score, e.remote, e.verdict, e.summary,
-          COALESCE(j.posted_at, j.first_seen) AS posted
+      .prepare(`SELECT j.id, j.source, j.company, j.title, coalesce(nullif(j.apply_url, ''), j.url) AS url, ${DIRECT} AS direct, j.apply_questions,
+          j.status, e.lane, e.score, e.remote, e.verdict, e.summary, COALESCE(j.posted_at, j.first_seen) AS posted
         FROM jobs j JOIN evaluations e ON e.job_id = j.id
         WHERE (?1 IS NULL OR e.lane = ?1) AND e.score >= ?2 AND (?3 IS NULL OR e.verdict = ?3)
           AND (?4 IS NULL OR j.status = ?4) AND e.evaluated_at >= ?5
-        ORDER BY ${order}
-        LIMIT ?6`)
-      .all(opts.lane ?? null, int(opts.min, 0), opts.verdict ?? null, opts.status ?? null, since, int(opts.limit, 30)) as unknown as Omit<ListRow, 'age_days'>[]
+        ORDER BY ${order}`)
+      .all(opts.lane ?? null, int(opts.min, 0), opts.verdict ?? null, opts.status ?? null, since) as unknown as Omit<ListRow, 'age_days'>[]
   ).map((r) => ({ ...r, age_days: Math.max(0, Math.floor((Date.now() - Date.parse(r.posted)) / 86_400_000)) }));
+  const matching = opts.direct ? all.filter((r) => r.direct) : all;
+  const rows = matching.slice(0, int(opts.limit, 30));
   if (opts.json) {
     console.log(JSON.stringify(rows, null, 2));
     return;
   }
+  const more = [
+    matching.length > rows.length && `${matching.length - rows.length} more match`,
+    all.length > matching.length && `${all.length - matching.length} without a direct link (list without --direct)`,
+  ].filter(Boolean);
   if (!rows.length) {
-    console.log('No evaluated postings match.');
+    console.log(`No evaluated postings match.${more.length ? ` ${more.join('; ')}.` : ''}`);
     return;
   }
   if (opts.table) {
-    console.log(listTable(rows));
+    console.log(`${listTable(rows)}${more.length ? `\n\n${more.join('; ')}.` : ''}`);
     return;
   }
   for (const r of rows) {
@@ -654,11 +700,15 @@ function mailCheck(files: string[]): void {
   console.log(`Deleted: ${files.join(', ')}`);
 }
 
-/** One request per posting, one after another; with several, each line starts with the posting's id. */
+// Pages whose 404 does not mean closed: a Lever board hosted in the EU (its own host), a Recruitee offer still linked by its id.
+// Workday answers 429 to every request of this tool.
+const UNSURE_PAGE = /^https:\/\/(?:jobs\.lever\.co|[^/]+\.myworkdayjobs\.com)\/|\.recruitee\.com\/o\/\d+$/;
+
+/** One request per posting, and one to its employer's page when that is known; with several, each line starts with the posting's id. */
 async function alive(refs: string[]): Promise<void> {
   for (const ref of refs) {
-    const job = db.prepare('SELECT id, source, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
-      | { id: string; source: string; url: string; status: string }
+    const job = db.prepare('SELECT id, source, url, apply_url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
+      | { id: string; source: string; url: string; apply_url: string | null; status: string }
       | undefined;
     if (!job) {
       if (refs.length === 1) fail(`No posting with id or URL ${ref}`);
@@ -676,6 +726,11 @@ async function alive(refs: string[]): Promise<void> {
     try {
       const { status, body } = await getStatus(request.url, request.accept);
       result = judgeAlive(job, status, body);
+      // freehire learns of a closed posting late: 6 of 54 employer pages opened on 2026-12-17 were already gone.
+      if (result.state === 'open' && job.apply_url && !UNSURE_PAGE.test(job.apply_url)) {
+        const page = (await getStatus(job.apply_url, 'text/html')).status;
+        if (page === 404 || page === 410) result = { state: 'closed', reason: `HTTP ${page} from the employer's page` };
+      }
     } catch (e) {
       result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };
     }
@@ -744,8 +799,8 @@ async function form(ids: string[]): Promise<void> {
   if (ids.length > 1 && !opts.out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-form-{id}.json');
   if (ids.length > 1 && opts.url) fail('--url names the form of one posting only');
   for (const id of ids) {
-    const job = db.prepare('SELECT id, source, company, title, url FROM jobs WHERE id = ?').get(id) as
-      | { id: string; source: string; company: string; title: string; url: string }
+    const job = db.prepare('SELECT id, source, company, title, url, apply_url FROM jobs WHERE id = ?').get(id) as
+      | { id: string; source: string; company: string; title: string; url: string; apply_url: string | null }
       | undefined;
     if (!job) {
       if (ids.length === 1) fail(`No posting with id ${id}`);
@@ -754,10 +809,12 @@ async function form(ids: string[]): Promise<void> {
       continue;
     }
     const prefix = ids.length > 1 ? `${job.id}: ` : '';
-    const url = opts.url ?? job.url;
+    // The owner's link is kept, so nobody asks for it twice; but not on a Himalayas posting, whose terms want its own link shown.
+    if (opts.url && job.source !== 'himalayas') db.prepare('UPDATE jobs SET apply_url = ? WHERE id = ?').run(opts.url, job.id);
+    const url = opts.url ?? (job.apply_url || job.url);
     const [, token, jobId] = job.id.split(':');
     const host = formHost(url);
-    if (!opts.url && OWNER_LINK_SOURCES.includes(job.source)) {
+    if (!opts.url && !job.apply_url && OWNER_LINK_SOURCES.includes(job.source)) {
       console.log(`${prefix}Owner link: ${job.source}'s apply needs a sign-in; ask the owner for the application link, or whether it is quick apply: ${job.url}`);
       continue;
     }
@@ -765,6 +822,9 @@ async function form(ids: string[]): Promise<void> {
     try {
       if (job.source === 'greenhouse' && token && jobId && !opts.url) {
         read = { from: 'Greenhouse Job Board API', formUrl: job.url, questions: await fetchGreenhouseQuestions(token, jobId) };
+      } else if (host === 'greenhouse') {
+        const [board, , posting] = new URL(url).pathname.split('/').filter(Boolean) as [string, string, string];
+        read = { from: 'Greenhouse Job Board API', formUrl: url, questions: await fetchGreenhouseQuestions(board, posting) };
       } else if (host === 'lever') {
         read = { from: 'Lever apply page', ...(await fetchLeverQuestions(url)) };
       } else if (host === 'recruitee') {
@@ -778,19 +838,22 @@ async function form(ids: string[]): Promise<void> {
       continue;
     }
     const { from, formUrl, questions } = read;
+    const open = openQuestions(questions).map((q) => `"${q.label.length > 80 ? `${q.label.slice(0, 77)}...` : q.label}"${q.required ? '' : ' (optional)'}`);
     emit(
       { id: job.id, company: job.company, title: job.title, url: job.url, formUrl, from, questions },
-      `${prefix}${job.company} - ${job.title}: ${questions.length} questions (${from})`,
+      `${prefix}${job.company} - ${job.title}: ${questions.length} questions (${from}), ${open.length ? `to answer: ${open.join('; ')}` : 'only the usual fields'}`,
       opts.out?.replaceAll('{id}', fileId(job.id)),
     );
   }
 }
 
-/** `use-general`: an application sent with the general CV (/cv) instead of a tailored one gets a copy of its cv.md. */
+/** `use-general`: an application sent with the general CV (/cv) instead of a tailored one gets a copy of it and its ready answers. */
 function useGeneral(ids: string[]): void {
   const from = resolve(opts.from ?? join(ROOT, 'out', 'general'));
   const source = join(from, 'cv.md');
+  const answers = join(from, 'answers.md');
   if (!existsSync(source)) fail(`No general CV at ${relative(ROOT, source)}: run /cv first`);
+  if (!existsSync(answers)) console.log(`No ${relative(ROOT, answers).replaceAll('\\', '/')} with ready answers for forms: /cv answers writes it once`);
   for (const id of ids) {
     if (!db.prepare('SELECT 1 FROM jobs WHERE id = ?').get(id)) {
       console.error(`No posting with id ${id}`);
@@ -805,6 +868,7 @@ function useGeneral(ids: string[]): void {
     }
     mkdirSync(folder, { recursive: true });
     copyFileSync(source, target);
+    if (existsSync(answers)) copyFileSync(answers, join(folder, 'answers.md'));
     console.log(`${id}: general CV -> ${relative(ROOT, target).replaceAll('\\', '/')}`);
   }
 }
@@ -845,8 +909,8 @@ function pdf(refs: string[]): void {
 }
 
 function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
-  const job = db.prepare('SELECT id, company, title, url, status, description FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
-    | { id: string; company: string; title: string; url: string; status: string; description: string }
+  const job = db.prepare('SELECT id, company, title, url, apply_url, status, description FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
+    | { id: string; company: string; title: string; url: string; apply_url: string | null; status: string; description: string }
     | undefined;
   // Absolute, because the headless browser resolves a relative --print-to-pdf path against its own directory.
   const folder = job ? outFolder(job.id) : resolve(ref);
@@ -880,30 +944,32 @@ function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
       warnings.push(`parse check skipped: ${e instanceof Error ? e.message : e}`);
     }
   }
-  if (job) console.log(`${job.company} - ${job.title}\nApply at: ${job.url}`);
-  console.log(`Send:\n${files.map((f) => `  ${f}`).join('\n')}`);
-  // A general CV from /cv (out/general*) never has a cover letter.
-  if (!existsSync(join(folder, 'cover-letter.md')) && !basename(folder).startsWith('general')) console.log('No cover letter: the form does not ask for one');
-  if (existsSync(join(folder, 'form.md'))) console.log(`Form answers: ${join(folder, 'form.md')}`);
+  // With --sheet, the sheet that follows says where to apply and what to send; here only what it does not.
+  const say = opts.sheet ? () => {} : console.log;
+  if (job) console.log(`${job.company} - ${job.title}`);
+  if (job) say(`Apply at: ${job.apply_url || job.url}`);
+  say(`Send:\n${files.map((f) => `  ${f}`).join('\n')}`);
+  if (claimsNoLetter(folder)) say('No cover letter: the form does not ask for one');
+  if (existsSync(join(folder, 'form.md'))) say(`Form answers: ${join(folder, 'form.md')}`);
   if (existsSync(join(folder, 'email.md'))) {
     // An application by email (kariyer.net postings): the same placeholders, filled into a copy the owner sends from their own mail.
     const { text, missing: left } = fillContact(readFileSync(join(folder, 'email.md'), 'utf8'), contact);
     left.forEach((m) => missing.add(m));
     writeFileSync(join(folder, 'email.txt'), text);
-    console.log(`Email to send from your own mail: ${join(folder, 'email.txt')}`);
+    say(`Email to send from your own mail: ${join(folder, 'email.txt')}`);
   }
-  console.log(`Read before sending: ${join(folder, 'notes.md')}`);
+  if (existsSync(join(folder, 'notes.md'))) say(`Read before sending: ${join(folder, 'notes.md')}`);
   warnings.forEach((w) => console.log(`WARNING: ${w}`));
   if (parseReport.length) console.log(`ATS parse check of the CV PDF (pdftotext):\n${parseReport.map((l) => `  - ${l}`).join('\n')}`);
   if (missing.size) console.log(`Left out, not in config.json "contact": ${[...missing].join(' ')}. Add them there and run pdf again to include them`);
-  if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) console.log(`After applying: node src/cli.ts status ${job.id} applied`);
+  if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) say(`After applying: node src/cli.ts status ${job.id} applied`);
 }
 
 /** `sheet <id|folder> [<id|folder>...]`: src/sheet.ts; reads only, but for `sheet.md` with --save. */
 function sheet(refs: string[], save = !!opts.save): void {
   refs.forEach((ref, i) => {
     if (i) console.log('\n======\n');
-    const job = db.prepare('SELECT id, company, title, url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as SheetJob | undefined;
+    const job = db.prepare('SELECT id, company, title, url, apply_url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as SheetJob | undefined;
     const folder = job ? outFolder(job.id) : resolve(ref);
     if (!existsSync(folder)) {
       console.error(`${ref}: no folder ${folder}: run /tailor first`);

@@ -12,6 +12,10 @@ export interface RawJob {
   /** The source's own remote flag, when it has one. */
   remote: boolean | null;
   url: string;
+  /** The posting on its employer's own board, when `url` is another site's page for it. */
+  applyUrl?: string | null;
+  /** How many questions the application form requires beyond name, contact details and CV, when the source counts them. */
+  applyQuestions?: number | null;
   /** Plain text. */
   description: string;
   salary: string | null;
@@ -43,7 +47,7 @@ export interface Config {
   keywords: string[];
   /** kariyer.net search paths, one page each; robots.txt allows `/is-ilanlari` with `?kw=`. */
   kariyerSearches: string[];
-  /** freehire.me search queries (`q`, up to 5 alternatives joined by OR), at most 6; postings open to Turkey only. */
+  /** freehire.me search queries (`q`, up to 5 alternatives joined by OR), at most 20; each runs once per scope in src/sources/freehire.ts. */
   freehireSearches?: string[];
   /** LinkedIn guest job searches, at most 6. Optional: without them LinkedIn is not fetched. */
   linkedinSearches?: LinkedinSearch[];

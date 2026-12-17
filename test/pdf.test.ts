@@ -138,4 +138,5 @@ test('keywordFit splits the posting terms of the keyword list into those the CV 
     found: ['fullstack', 'node', 'postgres', 'kubernetes'],
     missing: ['kafka'],
   });
+  assert.deepEqual(keywordFit('Build an AI agent.', 'Built AI agents.', ['ai agent']), { found: ['ai agent'], missing: [] });
 });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { morePages, toRawJob } from '../src/sources/freehire.ts';
+import { keepLocation } from '../src/filter.ts';
+import { boardPage, morePages, toRawJob } from '../src/sources/freehire.ts';
 import { aliveRequest, judgeAlive } from '../src/sources/alive.ts';
 
 test('a freehire posting in Turkey keeps its city and falls back to the freehire page', () => {
@@ -37,6 +38,50 @@ test('a freehire posting open to many countries names Turkey instead of the list
   assert.equal(job.location, "Albania, Algeria, Angola; freehire's guess: Turkey and 3 other countries");
   assert.equal(job.remote, true);
   assert.equal(job.url, 'https://job-boards.greenhouse.io/acme/jobs/1');
+});
+
+test("boardPage builds the posting's page on its employer's board, and nothing for a board it does not know", () => {
+  assert.equal(boardPage({ source: 'ashby', external_id: 'acme:12ab-34cd' }), 'https://jobs.ashbyhq.com/acme/12ab-34cd');
+  assert.equal(boardPage({ source: 'teamtailor', external_id: 'careers.acme.example:881' }), 'https://careers.acme.example/jobs/881');
+  assert.equal(
+    boardPage({ source: 'workday', external_id: 'acme.wd1.myworkdayjobs.com/Careers:/job/Remote/Backend-Engineer_R1' }),
+    'https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Backend-Engineer_R1',
+  );
+  assert.equal(boardPage({ source: 'jobgether', external_id: ':0123456789abcdef01234567' }), null);
+  assert.equal(boardPage({ source: 'constructor', external_id: 'acme:1' }), null);
+  assert.equal(boardPage({ source: 'ashby', external_id: 'acme:1"><b>' }), null);
+  assert.equal(boardPage({ source: 'ashby' }), null);
+});
+
+test("a freehire posting carries its employer's page and the form's length beside the freehire page", () => {
+  const job = toRawJob({ public_slug: 'x', title: 'Data Engineer', company: 'Acme', source: 'greenhouse', external_id: 'acme:1', apply_questions: 0 });
+  assert.equal(job.url, 'https://freehire.me/jobs/x');
+  assert.equal(job.applyUrl, 'https://job-boards.greenhouse.io/acme/jobs/1');
+  assert.equal(job.applyQuestions, 0);
+  assert.equal(toRawJob({ public_slug: 'y', title: 'Data Engineer', company: 'Acme', source: 'linkedin', external_id: '1' }).applyUrl, null);
+});
+
+test("the pre-filter judges the posting's own location, not freehire's guess", () => {
+  const at = (location: string) => toRawJob({ public_slug: 'x', title: 'Data Engineer', company: 'Acme', location, work_mode: 'remote', countries: ['tr', 'de'] });
+  const kept = (location: string) => keepLocation(at(location).location, true);
+  assert.match(at('London').location, /guess: Turkey/);
+  assert.equal(kept('London'), false);
+  assert.equal(kept('Remote - Poland'), false);
+  assert.equal(kept('Remote - EMEA'), true);
+  assert.equal(kept(''), true);
+  assert.equal(keepLocation("London; freehire's guess: Turkey and 82 other countries; Istanbul", true), true);
+  assert.equal(keepLocation('London; open to Turkey and 82 other countries; Berlin', true), false);
+});
+
+test('a posting freehire reads as open in a few other countries is dropped unless its location names a wider place', () => {
+  const at = (location: string, countries: string[]) => toRawJob({ public_slug: 'x', title: 'Data Engineer', company: 'Acme', location, work_mode: 'remote', countries }).location;
+  assert.equal(at('Homeoffice', ['de', 'at']), "Homeoffice; freehire's guess: DE, AT only");
+  assert.equal(keepLocation(at('Homeoffice', ['de']), true), false);
+  assert.equal(keepLocation(at('', ['it']), true), false);
+  assert.equal(keepLocation(at('Remote - Global', ['es', 'gb']), true), true);
+  // A long list without Turkey is a region, not a few countries: the location decides.
+  assert.equal(at('Remote', ['at', 'be', 'bg', 'cy', 'cz', 'de']), 'Remote');
+  assert.equal(at('Anywhere', []), 'Anywhere');
 });
 
 test('alive reads freehire closed_at', () => {

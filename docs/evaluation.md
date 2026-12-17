@@ -59,5 +59,5 @@ A file holds an array, or one object. Plain JSON: double quotes, no comments, no
 
 - `profile/profile.md` is the only source of facts about the candidate, and `tercihler.md` the only source of their search preferences. Never assume a skill, years of experience or a work permit it does not state; TODO lines are unknown.
 - When a posting requires EU, UK or US work authorization or residence, `remote` is `not_eligible` until `tercihler.md` says the candidate has it.
-- A location ending in "freehire's guess: Turkey and N other countries" (older rows: "open to Turkey and N other countries") is the freehire site's reading of the posting, not the employer's word. Decide `remote` from the posting's own text and quote that text in `remoteEvidence`; when the text does not say where the work can be done from, `remote` is `unclear`.
+- A location ending in "freehire's guess: Turkey and N other countries" (older rows: "open to Turkey and N other countries") or "freehire's guess: DE, AT only" is the freehire site's reading of the posting, not the employer's word. Decide `remote` from the posting's own text and quote that text in `remoteEvidence`; when the text does not say where the work can be done from, `remote` is `unclear`.
 - Be strict: a confident wrong `apply` costs the candidate more time than a careful `maybe`.

@@ -73,16 +73,22 @@ const LOC_CLOSED = words(
 const US_STATE_CODE = /,\s*(?:al|ak|az|ca|co|ct|dc|fl|ga|il|ma|md|mi|mn|nc|nj|ny|oh|pa|tx|ut|va|wa)(?![\p{L}\p{N}])/u;
 
 export function keepLocation(location: string, remote: boolean | null): boolean {
-  const loc = norm(location.replace(/https?:\/\/\S+/g, ' '));
+  const full = norm(location.replace(/https?:\/\/\S+/g, ' '));
+  // Without freehire's guess: of 302 triaged postings that only the guess let through, 1 scored apply and none was applied to.
+  const loc = full.replace(OPEN_TO_MANY, '').replace(OPEN_ELSEWHERE, '');
   if (LOC_OPEN.test(loc)) return true;
+  if (OPEN_ELSEWHERE.test(full)) return false;
   return (remote === true || LOC_REMOTE.test(loc)) && !LOC_CLOSED.test(loc) && !US_STATE_CODE.test(loc);
 }
 
 // A work model named in the location, for sources without a remote flag ("Istanbul (Hybrid)"; kariyer.net adds "İş Yerinde").
 const LOC_ONSITE = words(String.raw`on-?site|in[- ]office|office[- ]based|hybrid|hibrit|iş yerinde`);
 const TR_CITY = words(TR_CITIES);
-// What freehire adds to a posting open to many countries (src/sources/freehire.ts), in rows stored before 0.6.1 too: no place of work.
-const OPEN_TO_MANY = /;\s*(?:open to turkey|freehire's guess: turkey) and \d+ other countries$/;
+// What freehire adds to a posting open to many countries (src/sources/freehire.ts), in rows stored before 0.6.1 too: no place of
+// work. A merged duplicate's city may follow it.
+const OPEN_TO_MANY = /;\s*(?:open to turkey|freehire's guess: turkey) and \d+ other countries/;
+// The same for a posting it reads as open in a few countries, none of them Turkey ("freehire's guess: DE, AT only").
+const OPEN_ELSEWHERE = /;\s*freehire's guess: [a-z]{2}(?:, [a-z]{2})* only/;
 
 /**
  * An on-site or hybrid posting in a Turkish city that is not on `onsiteCities` (config.json): the source's remote flag says

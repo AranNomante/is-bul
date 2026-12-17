@@ -29,7 +29,9 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
       first_seen TEXT NOT NULL,
       last_seen TEXT NOT NULL,
       flags TEXT NOT NULL DEFAULT '',
-      applied_at TEXT
+      applied_at TEXT,
+      apply_url TEXT,
+      apply_questions INTEGER
     );
     CREATE INDEX IF NOT EXISTS jobs_dedupe ON jobs (dedupe_key);
     CREATE TABLE IF NOT EXISTS evaluations (
@@ -62,6 +64,7 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
   `);
   addFlags(db);
   addAppliedAt(db);
+  addApplyUrl(db);
   addEvalKind(db);
   return db;
 }
@@ -81,11 +84,27 @@ function addEvalKind(db: DatabaseSync): void {
 
 /**
  * The stored posting a new one repeats (same `dedupeKey`: company and title), in any source or city: the first one seen. A
- * closed posting is no twin, so a role reposted after it closed comes back as a new posting.
+ * closed posting is no twin, so a role reposted after it closed comes back as a new posting. With `employerPage` (the new one
+ * links to the employer's own board), a Himalayas posting the owner has not acted on is no twin either: Himalayas' API terms
+ * forbid putting a direct link on its jobs, so the employer's posting gets its own row.
  */
-export function twinLookup(db: DatabaseSync): (key: string) => { id: string; location: string } | undefined {
-  const q = db.prepare(`SELECT id, location FROM jobs WHERE dedupe_key = ? AND status != 'closed' ORDER BY first_seen, id LIMIT 1`);
-  return (key) => q.get(key) as { id: string; location: string } | undefined;
+export function twinLookup(db: DatabaseSync): (key: string, employerPage?: boolean) => { id: string; location: string } | undefined {
+  const q = db.prepare(`SELECT id, location FROM jobs WHERE dedupe_key = ?1 AND status != 'closed'
+      AND NOT (?2 AND source = 'himalayas' AND status IN ('new', 'evaluated'))
+    ORDER BY first_seen, id LIMIT 1`);
+  return (key, employerPage = false) => q.get(key, employerPage ? 1 : 0) as { id: string; location: string } | undefined;
+}
+
+/**
+ * `jobs.apply_url` is the posting on its employer's own board when `url` is another site's page for it, and `apply_questions`
+ * how many questions its form requires beyond the usual fields, both when known. A database made before them gets the columns
+ * empty; the next fetch that sees a posting again fills them in.
+ */
+function addApplyUrl(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
+  if (columns.some((c) => c.name === 'apply_url')) return;
+  db.exec('ALTER TABLE jobs ADD COLUMN apply_url TEXT');
+  db.exec('ALTER TABLE jobs ADD COLUMN apply_questions INTEGER');
 }
 
 /**

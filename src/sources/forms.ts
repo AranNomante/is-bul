@@ -4,13 +4,13 @@ import type { FormQuestion } from './greenhouse.ts';
 
 /**
  * Sources whose apply button needs a sign-in or leads through a redirect the tool may not request (Himalayas, LinkedIn,
- * freehire's `/api/v1/go/`): the owner opens the posting and pastes the real application link, or says it is the site's own
- * quick apply. Nothing browses or searches for them (owner decision 2026-12-15).
+ * freehire's `/api/v1/go/`): unless the posting has an `apply_url`, the owner opens it and pastes the real application link, or
+ * says it is the site's own quick apply. Nothing browses or searches for them (owner decision 2026-12-15).
  */
 export const OWNER_LINK_SOURCES = ['himalayas', 'linkedin', 'freehire'];
 
-/** The ATS forms `form` reads in code besides Greenhouse's: Lever's apply page and Recruitee's public careers API. */
-export type FormHost = 'lever' | 'recruitee';
+/** The ATS forms `form` reads in code: Greenhouse's Job Board API, Lever's apply page and Recruitee's public careers API. */
+export type FormHost = 'greenhouse' | 'lever' | 'recruitee';
 
 export function formHost(url: string): FormHost | null {
   let u: URL;
@@ -19,10 +19,19 @@ export function formHost(url: string): FormHost | null {
   } catch {
     return null;
   }
+  if (/^(job-boards|boards)\.(eu\.)?greenhouse\.io$/.test(u.hostname) && /^\/[^/]+\/jobs\/\d+/.test(u.pathname)) return 'greenhouse';
   if (/^jobs\.(eu\.)?lever\.co$/.test(u.hostname) && u.pathname.split('/').filter(Boolean).length >= 2) return 'lever';
   if (/^[a-z0-9-]+\.recruitee\.com$/.test(u.hostname) && /^\/o\/[^/]+/.test(u.pathname)) return 'recruitee';
   return null;
 }
+
+// Labels of the fields every form has, which the CV and config.json's contact answer.
+const STANDARD_FIELD =
+  /^(?:(?:your|full|first|last|legal|preferred|given|family|middle|current|personal|other) )*(?:name|e-?mail(?: address)?|(?:mobile |tele)?phone(?: number)?|resume(?:\/cv)?|cv(?:\/resume)?|cover letter|(?:linkedin|github|twitter|portfolio)(?: profile)?(?: url)?|website(?: url)?|location(?: \(city\))?|city|country|company|additional information)$/;
+
+/** The questions someone has to write an answer to: not the usual fields, uploads, notices or voluntary surveys. */
+export const openQuestions = (questions: FormQuestion[]): FormQuestion[] =>
+  questions.filter((q) => !q.voluntary && q.type !== 'info' && !q.type.includes('file') && !STANDARD_FIELD.test(q.label.toLowerCase().replace(/[*:?]/g, '').trim()));
 
 const text = (html: string): string => htmlToText(html).replace(/✱/g, '').replace(/\s+/g, ' ').trim();
 
@@ -94,6 +103,7 @@ export async function fetchLeverQuestions(url: string): Promise<{ formUrl: strin
 
 type Option = 'required' | 'optional' | 'off';
 export interface RecruiteeOffer {
+  slug?: string;
   options_cv?: Option;
   options_cover_letter?: Option;
   options_phone?: Option;
@@ -139,10 +149,13 @@ export function recruiteeQuestions(o: RecruiteeOffer): FormQuestion[] {
   return out;
 }
 
-/** Recruitee's public careers site API (no key): `https://<company>.recruitee.com/api/offers/<slug>`. */
+/**
+ * Recruitee's public careers site API (no key): `https://<company>.recruitee.com/api/offers/<slug>`. It takes the offer's id
+ * too, but the offer's page goes by its slug only.
+ */
 export async function fetchRecruiteeQuestions(url: string): Promise<{ formUrl: string; questions: FormQuestion[] }> {
   const u = new URL(url);
-  const slug = u.pathname.split('/')[2] as string;
-  const { offer } = await getJson<{ offer: RecruiteeOffer }>(`${u.origin}/api/offers/${slug}`);
-  return { formUrl: `${u.origin}/o/${slug}/c/new`, questions: recruiteeQuestions(offer) };
+  const ref = u.pathname.split('/')[2] as string;
+  const { offer } = await getJson<{ offer: RecruiteeOffer }>(`${u.origin}/api/offers/${ref}`);
+  return { formUrl: `${u.origin}/o/${offer.slug ?? ref}/c/new`, questions: recruiteeQuestions(offer) };
 }
