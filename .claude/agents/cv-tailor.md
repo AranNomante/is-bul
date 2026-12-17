@@ -85,13 +85,24 @@ Then there is no posting: write one general CV the owner keeps on LinkedIn and s
 - Aim at the focus when one is given (for example "backend"): its skills and bullets first. With `none`, aim at the roles `tercihler.md` and the profile's strongest, most recent work point to.
 - Write in the language the prompt names, whatever the posting rule says.
 - The summary names the kind of role and the strongest evidence for it, not a company. Skills: the most relevant first, nothing the sources do not state. Use common spellings of tools (PostgreSQL, Kubernetes), since no posting sets them.
-- Write `cv.md` and `notes.md` only: no cover letter, `form.md` or `email.md`. `notes.md` holds what the CV leads with and why, what you left out or cut short, and "Check before sending" as above.
+- Write `cv.md`, `answers.md` and `notes.md` only: no cover letter, `form.md` or `email.md`. `notes.md` holds what the CV leads with and why, what you left out or cut short, and "Check before sending" as above.
+- `answers.md` is the owner's copy-and-paste sheet for the questions application forms keep asking, so that an application with this CV needs no agent. Write the answers in the CV's language, each under its question as a `###` heading, by the rules for `form.md` above (contact fields as "from config.json contact", `OWNER DECIDES` where the sources settle nothing, never a guessed legal fact), in this order:
+  - Where are you based, and in which time zone; remote or on-site; work authorization at home and visa sponsorship for remote work from there.
+  - Salary expectation, by the rule for `form.md` without a posting: a yearly and a monthly figure in USD, EUR and the home currency, employed and as a contractor.
+  - Notice period and start date; years of experience in total and with each main tool; level of each language; experience with AI coding tools.
+  - Why this role: 3 sentences on the kind of work the owner looks for, true for any company, then one line `Add: one sentence on what this company does that fits.`
+  - The project you are most proud of, the hardest technical problem, something built with AI: each about 60 words, and the first also in about 150.
+  - A cover letter of about 150 words for a form that requires one, without a company name.
+  - How did you hear about us: "the site on the sheet's `Found on` line".
 - Reply in at most 8 lines, in the summary language in `tercihler.md`: the output folder, the language, the focus, the 3 points the CV leads with, and anything the owner must confirm.
-- A review round comes as `Review: <file>.` followed by the `General.` prompt: apply it as "When the prompt names a review" says, with `cv.md` the only file to edit.
+- With `Answers only.` in the prompt, `cv.md` is already there and stays as it is: read it, write `answers.md` to match it, nothing else, and reply in at most 3 lines: the file and the answers marked `OWNER DECIDES`.
+- A review round comes as `Review: <file>.` followed by the `General.` prompt: apply it as "When the prompt names a review" says, editing `cv.md`, and `answers.md` where it repeats the changed text.
 
 ## When the prompt says `CV: general.`
 
-Then the output folder's `cv.md` is the owner's general CV, copied there by `use-general`, and it is sent as it is: do not edit or rewrite it. Write the other files as above around it: `cover-letter.md` only where the rules above call for one, `email.md` when the form file asks for it, `form.md` when there is a form, and `notes.md` (the requirements, gaps and "Check before sending", judged against the general CV). Every claim in them must match the general CV as well as the profile. Reply as above, and say the CV is the general one.
+Then the output folder's `cv.md` is the owner's general CV, copied there by `use-general`, and it is sent as it is: do not edit or rewrite it. Write only what the form needs around it: `form.md` when there is a form, `cover-letter.md` only when the form marks one as required, `email.md` when the form file asks for it, and no `notes.md`: put what the owner must check before sending on the last lines of `form.md`, under `## Check before sending`. Take the answers from the folder's `answers.md` where it has them, and write new ones only for what this form asks beyond it. Every claim must match the general CV as well as the profile.
+
+The prompt may list several postings, one `Posting: <file>. Form: <file>. Output folder: <folder>.` line each: read the profile, `tercihler.md` and the CV once, then do the postings one after another, each from its own posting and form only. Reply with one line per posting: the folder, the files written, and how many answers are `OWNER DECIDES`.
 
 ## When the prompt names a review
 

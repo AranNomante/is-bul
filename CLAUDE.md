@@ -10,9 +10,9 @@ A local CLI plus Claude Code skills and subagents, built for the owner's own job
 
 Each skill's `SKILL.md` holds its procedure, `docs/architecture.md` describes every command in full, and `node src/cli.ts` with no arguments prints the CLI's commands.
 
-- `/apply [core|diploma|easy] [max]`: a whole round: scan, check and tailor the postings the owner picks, with a stop for the owner's choice before each step; never sends an application.
+- `/apply [core|diploma|easy] [max]`: a whole round: scan, let the owner pick, prepare each application with the general CV (or a tailored one) and hand over the links, files and answers; never sends an application.
 - `/scan [core|diploma|easy] [max] [websearch]`: fetch every source, triage new postings with `job-triage` subagents, show the best matches.
-- `/check`, `/tailor`, `/cv`: a requirement check of one posting (`job-checker`); a tailored CV, cover letter and form answers (`cv-tailor`, reviewed once by `application-reviewer`); one general CV tied to no posting.
+- `/check`, `/tailor`, `/cv`: a requirement check of one posting (`job-checker`); a tailored CV, cover letter and form answers (`cv-tailor`, reviewed once by `application-reviewer`); one general CV tied to no posting, with ready answers for application forms.
 - `/fill <id>`: fills a tailored posting's form in the built-in browser after the owner approves the values; never submits, never uploads files.
 - `/outcome`, `/inbox`, `/reply`: record what came of an application, look for employers' answers in Gmail (read-only), draft a reply to one; nothing is ever sent.
 - `/interview`, `/upskill`, `/profile`: interview prep for one application, the skills saved evaluations mark missing, and the profile, `tercihler.md` and `config.json`.

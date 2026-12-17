@@ -101,3 +101,16 @@ test('sheetFiles keeps the pdf command of a folder that is no stored posting run
     assert.match(markdown, /Missing: the CV PDF; make them with node src\/cli\.ts pdf out\/general/);
   });
 });
+
+test("applySheet sends the owner to the employer's page, names the source, and shows the general CV's ready answers", () => {
+  const found = { ...job, id: 'freehire:x', url: 'https://freehire.me/jobs/x', apply_url: 'https://jobs.ashbyhq.com/acme/1' };
+  withFolder('freehire_x', { 'cv.md': '# Ada', 'Ada-Lovelace-CV.pdf': '%PDF', 'answers.md': 'Notice period: OWNER DECIDES' }, (folder) => {
+    const text = applySheet(folder, 'out/freehire_x', found).join('\n');
+    assert.match(text, /^Acme - Backend Engineer\nApply at: https:\/\/jobs\.ashbyhq\.com\/acme\/1\nFound on: https:\/\/freehire\.me\/jobs\/x\n/);
+    assert.match(text, /--- answers\.md, ready answers for what forms usually ask\nNotice period: OWNER DECIDES/);
+    // Nobody read this form, so the sheet does not say what it asks for.
+    assert.doesNotMatch(text, /No cover letter/);
+    writeFileSync(join(folder, 'form.md'), 'Cover letter: not asked.');
+    assert.doesNotMatch(applySheet(folder, 'out/freehire_x', found).join('\n'), /--- answers\.md/);
+  });
+});

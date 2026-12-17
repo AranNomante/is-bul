@@ -1,8 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formHost, parseLeverForm, recruiteeQuestions } from '../src/sources/forms.ts';
+import { formHost, openQuestions, parseLeverForm, recruiteeQuestions } from '../src/sources/forms.ts';
 
-test('formHost knows Lever postings and Recruitee offers only', () => {
+test('openQuestions leaves out the usual fields, uploads, notices and voluntary surveys', () => {
+  const q = (label: string, type = 'text', voluntary = false) => ({ label, required: true, type, ...(voluntary ? { voluntary } : {}) });
+  const usual = ['First Name', 'Full name', 'Email', 'E-mail address:', 'Phone', 'Resume/CV', 'Cover Letter', 'LinkedIn Profile', 'LinkedIn URL', 'GitHub URL', 'Other website', 'Current location', 'Current company', 'Location (City)', 'Website *', 'Additional information'];
+  assert.deepEqual(openQuestions(usual.map((l) => q(l))), []);
+  assert.deepEqual(openQuestions([q('Portfolio of work', 'input_file/textarea'), q('Who can apply', 'info'), q('Gender', 'select', true)]), []);
+  const open = ['Why Acme?', 'Name one thing you built', 'What are your salary expectations?', 'Do you need visa sponsorship?', 'Company size you prefer', 'How did you hear about us?'];
+  assert.deepEqual(openQuestions(open.map((l) => q(l))).map((x) => x.label), open);
+});
+
+test('formHost knows Greenhouse jobs, Lever postings and Recruitee offers only', () => {
+  assert.equal(formHost('https://job-boards.greenhouse.io/acme/jobs/123'), 'greenhouse');
+  assert.equal(formHost('https://job-boards.eu.greenhouse.io/acme/jobs/123?gh_src=x'), 'greenhouse');
+  assert.equal(formHost('https://job-boards.greenhouse.io/acme'), null);
   assert.equal(formHost('https://jobs.lever.co/acme/1234-abcd'), 'lever');
   assert.equal(formHost('https://jobs.eu.lever.co/acme/1234-abcd/apply'), 'lever');
   assert.equal(formHost('https://jobs.lever.co/acme'), null);

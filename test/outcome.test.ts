@@ -36,8 +36,8 @@ test('openDb adds the events table and jobs.applied_at to an older database with
       const columns = (db.prepare('PRAGMA table_info(events)').all() as unknown as { name: string }[]).map((c) => c.name);
       assert.deepEqual(columns, ['id', 'job_id', 'kind', 'date', 'notes', 'created_at']);
       const rows = db.prepare('SELECT * FROM jobs ORDER BY id').all().map((r) => ({ ...r }));
-      // Every old column keeps its value; the new one is empty.
-      assert.deepEqual(rows, before.map((r) => ({ ...r, applied_at: null })));
+      // Every old column keeps its value; the new ones are empty.
+      assert.deepEqual(rows, before.map((r) => ({ ...r, applied_at: null, apply_url: null, apply_questions: null })));
       db.close();
     }
   } finally {

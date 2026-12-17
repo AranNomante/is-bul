@@ -103,7 +103,8 @@ function termPattern(term: string): string {
     .join('|');
 }
 
-const hasTerm = (haystack: string, term: string): boolean => words(termPattern(term)).test(haystack);
+/** A plural counts too: "ai agent" is on a CV that says "AI agents". */
+const hasTerm = (haystack: string, term: string): boolean => words(`(?:${termPattern(term)})s?`).test(haystack);
 /** Exact spelling only: the PDF check looks for a term the PDF text broke apart ("Postgre SQL"), which the loose match would accept. */
 const hasExact = (haystack: string, term: string): boolean => words(escapeRe(flat(term))).test(haystack);
 

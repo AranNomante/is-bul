@@ -31,6 +31,20 @@ test('twinLookup finds the first stored posting of the same role, in any source 
   });
 });
 
+test("a Himalayas posting not acted on is no twin of the employer's own one, so its terms on links are kept", () => {
+  withDb((db) => {
+    insert(db, 'himalayas:acme:1', 'evaluated', '2026-12-01T00:00:00Z');
+    db.exec(`UPDATE jobs SET source = 'himalayas'`);
+    assert.equal(twinLookup(db)('acme:backend-engineer')?.id, 'himalayas:acme:1');
+    assert.equal(twinLookup(db)('acme:backend-engineer', true), undefined);
+    insert(db, 'freehire:x', 'new', '2026-12-02T00:00:00Z');
+    assert.equal(twinLookup(db)('acme:backend-engineer', true)?.id, 'freehire:x');
+    // Applied through Himalayas: the employer's copy must not come back as a new posting.
+    db.exec(`DELETE FROM jobs WHERE id = 'freehire:x'; UPDATE jobs SET status = 'applied'`);
+    assert.equal(twinLookup(db)('acme:backend-engineer', true)?.id, 'himalayas:acme:1');
+  });
+});
+
 test('twinLookup skips a closed posting, so a role reposted after it closed comes back as new', () => {
   withDb((db) => {
     insert(db, 'greenhouse:acme:1', 'closed', '2026-11-01T00:00:00Z');

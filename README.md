@@ -4,7 +4,7 @@
 
 ## English
 
-is-bul finds jobs that fit your CV, in Turkey or remote from Turkey, and gets your applications ready. It collects postings from job boards, scores them against your CV, checks the requirements of the ones you pick, and writes a CV and cover letter tailored to each one. It runs on your own computer, inside [Claude Code](https://claude.com/claude-code). You choose at every step, and you send every application yourself.
+is-bul finds jobs that fit your CV, in Turkey or remote from Turkey, and gets your applications ready. It collects postings from job boards, scores them against your CV, links you to the application forms, and prepares each application with your general CV or with a CV and cover letter tailored to it. It runs on your own computer, inside [Claude Code](https://claude.com/claude-code). You choose at every step, and you send every application yourself.
 
 > **Shortcut:** clone the repository, open the folder in Claude Code and ask it to install and set up is-bul.
 
@@ -12,10 +12,10 @@ is-bul finds jobs that fit your CV, in Turkey or remote from Turkey, and gets yo
 
 Type `/apply` in Claude Code. It walks you through one round:
 
-1. **Find.** It fetches new postings, drops those that cannot fit (too old, a blocked company, a place you cannot work from, and so on) and scores the rest against your CV from 0 to 100. You get a table of the best matches.
-2. **Check.** You pick the ones you like. It goes through each posting's requirements and tells you which you meet, which you partly meet and which you miss.
-3. **Tailor.** You pick again, and for each posting whether to send your general CV (from `/cv`) or a tailored one; the check says which it recommends. For a tailored posting it writes a CV, a cover letter, notes for you and suggested answers to the application form, as Markdown and PDF, and tells you where to apply; with the general CV it writes only the answers, letter or email the form needs. A second agent then reads them as the hiring manager would, and its edits are applied once.
-4. **Apply.** You read the files and send the application yourself. Say which ones you sent, and it marks them as applied so they do not come back.
+1. **Find.** It fetches new postings, drops those that cannot fit (too old, a blocked company, a place you cannot work from, and so on) and scores the rest against your CV from 0 to 100. You get a table of the best matches, each linked to its application page, with how many questions the form asks when that is known.
+2. **Pick.** You say which ones to apply to, and which of them deserve a detailed check of their requirements or a tailored CV first.
+3. **Prepare.** Most applications go out with your general CV and a sheet of ready answers (both from `/cv`), which takes seconds and no model. Where a form asks something of its own, an agent writes those answers. For a posting you want tailored, it writes a CV, a cover letter, notes for you and the form answers, as Markdown and PDF; a second agent reads them as the hiring manager would, and its edits are applied once.
+4. **Apply.** You open the link, upload the files, copy the answers and send the application yourself. Say which ones you sent, and it marks them as applied so they do not come back.
 
 It waits for your answer before every step and never sends anything itself.
 
@@ -34,7 +34,8 @@ Then:
 2. Open the `is-bul` folder in Claude Code.
 3. Run `/profile path/to/your-cv.pdf`. It reads your CV and asks what you are looking for: roles, cities, remote work, a salary floor and the like. It writes `profile/profile.md` (the facts from your CV), `tercihler.md` (your preferences) and `config.json` (settings, including your contact details for the PDFs).
 4. In the app's model menu, pick **Sonnet 5.5** at **medium** effort. Each step's agent brings its own model, so a stronger session model only costs more.
-5. Run `/apply`.
+5. Run `/cv`. It writes your general CV and the ready answers most applications go out with; fill in the lines marked `OWNER DECIDES` once.
+6. Run `/apply`, in a new session for each round: every message re-reads the whole conversation.
 
 ### Lanes
 
@@ -58,7 +59,7 @@ In Claude Code:
 | `/scan [lane] [max] [websearch]` | Only the first step: fetch, score and show the best matches. With `websearch` it also searches the web for postings on company career pages and job-application sites that have no adapter. |
 | `/check <posting>` | Requirement check of one posting. |
 | `/tailor <posting>` | CV, cover letter, notes and form answers for one posting. |
-| `/cv [focus] [tr]` | One general CV, tied to no posting, for LinkedIn and quick applications: `cv.md`, its PDF and `notes.md` in `out/general/` (`out/general-backend/` for `/cv backend`; add `tr` for Turkish, in a folder ending in `-tr`), after one review as a recruiter for that kind of role would read it. No cover letter. For a posting that matters, `/tailor` writes a better one. |
+| `/cv [answers] [focus] [tr]` | One general CV, tied to no posting, for LinkedIn and quick applications: `cv.md`, its PDF, `answers.md` (ready answers to the questions forms keep asking) and `notes.md` in `out/general/` (`out/general-backend/` for `/cv backend`; add `tr` for Turkish, in a folder ending in `-tr`), after one review as a recruiter for that kind of role would read it. No cover letter. `/cv answers` writes only the answers, for a general CV you already have. For a posting that matters, `/tailor` writes a better one. |
 | `/fill <id>` | Fills a tailored posting's application form in the desktop app's built-in browser, after you approve the values. You check it, upload the PDFs and submit. |
 | `/outcome <id>` | Records news about an application: a reply, rejection, interview, offer or a follow-up you sent, with a date and a note. `/outcome silent` lists applications with no news 14 days after applying and writes a follow-up draft into each one's `out/` folder, for you to edit and send. |
 | `/inbox` | Searches your Gmail (through the Gmail connector) for employers' answers to the applications you sent, one narrow search per application, and suggests replies, rejections, interviews and offers to record; records only what you approve and never sends, labels or deletes mail. |
@@ -102,10 +103,11 @@ Fetching, filtering and tracking use no model. Each other step runs on the model
 |---|---|---|
 | Score 10 new postings | Haiku 5.5 | $0.01–0.02 |
 | Check one posting | Sonnet 5.5 | $0.12–0.18 |
+| Prepare an application with the general CV | none | $0 |
 | Tailor one application | Opus 5.5 | $0.40–0.50 |
-| Review it once, then apply the edits | Sonnet 5.5, then Opus 5.5 | not measured yet |
+| Review it once, then apply the edits | Sonnet 5.5 | $0.35 |
 
-The session that runs the round costs about as much again: a round that scored 47 postings, checked 4 and tailored 2 came to about $3 in all, before the review step was added. On a Claude subscription this counts toward your usage limits instead.
+The session that runs the round costs more than all of these: in three rounds on 2026-12-17 it was 61% of $14.90, for three tailored applications. Version 0.9.0 was built to cut that; it is not measured yet. On a Claude subscription this counts toward your usage limits instead.
 
 ### Settings
 
@@ -141,7 +143,7 @@ Stored postings you have not acted on are deleted when they start to match these
 
 ### Sources
 
-Greenhouse, Lever and Ashby job boards (the companies in your `config.json` watchlist), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), the Hacker News "Who is hiring" thread through Algolia, [freehire](https://freehire.me) (an open-source aggregator of many job-application sites; postings open to Turkey), [kariyer.net](https://www.kariyer.net), and LinkedIn's public job search (no login). With `/scan websearch`, a web search also finds single postings on company career pages and job-application sites (Greenhouse, Lever, Ashby, Workable and others); web search results on LinkedIn, Indeed and Glassdoor are not stored.
+Greenhouse, Lever and Ashby job boards (the companies in your `config.json` watchlist), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), the Hacker News "Who is hiring" thread through Algolia, [freehire](https://freehire.me) (an open-source aggregator of many job-application sites and job boards; postings open to Turkey, and remote ones in Europe or worldwide from employers' own boards, with the link to the employer's page), [kariyer.net](https://www.kariyer.net), and LinkedIn's public job search (no login). With `/scan websearch`, a web search also finds single postings on company career pages and job-application sites (Greenhouse, Lever, Ashby, Workable and others); web search results on LinkedIn, Indeed and Glassdoor are not stored.
 
 Job data belongs to these sources. Each source has a minimum fetch interval in `src/sources/index.ts`; keep it. Remotive, Remote OK and Himalayas ask for credit and a link back, and Himalayas jobs must be applied to through their own link. kariyer.net allows copying for personal, non-commercial use only and runs a bot check; the adapter stays on paths its robots.txt allows and stops at the first error. freehire's free API is for personal, non-commercial use. LinkedIn's terms ban automated access; is-bul reads up to about 180 pages a run, for your own search only. A rate-limit answer (HTTP 429) or a server error is retried up to 4 times with growing waits; a refusal (403) never is, and is-bul never gets around a bot check. `docs/sources.md` has the details.
 
@@ -169,7 +171,7 @@ is-bul is free software: you can redistribute it and/or modify it under the term
 
 ## Türkçe
 
-is-bul, CV'ne uyan işleri Türkiye'de ya da Türkiye'den uzaktan bulur ve başvurularını hazırlar. İş panolarından ilanları toplar, CV'ne göre puanlar, seçtiklerinin şartlarını kontrol eder ve her biri için o ilana özel bir CV ile ön yazı yazar. Kendi bilgisayarında, [Claude Code](https://claude.com/claude-code) içinde çalışır. Her adımda seçimi sen yaparsın, her başvuruyu sen gönderirsin.
+is-bul, CV'ne uyan işleri Türkiye'de ya da Türkiye'den uzaktan bulur ve başvurularını hazırlar. İş panolarından ilanları toplar, CV'ne göre puanlar, başvuru formlarının linkini verir ve her başvuruyu genel CV'nle ya da o ilana özel bir CV ve ön yazıyla hazırlar. Kendi bilgisayarında, [Claude Code](https://claude.com/claude-code) içinde çalışır. Her adımda seçimi sen yaparsın, her başvuruyu sen gönderirsin.
 
 > **Kısa yol:** depoyu klonla, klasörü Claude Code'da aç ve is-bul'u kurup ayarlamasını iste.
 
@@ -177,10 +179,10 @@ is-bul, CV'ne uyan işleri Türkiye'de ya da Türkiye'den uzaktan bulur ve başv
 
 Claude Code'da `/apply` yaz. Seni bir turdan geçirir:
 
-1. **Bul.** Yeni ilanları çeker, uymayacak olanları eler (çok eski, engellenmiş bir şirket, çalışamayacağın bir yer gibi) ve kalanları CV'ne göre 0 ile 100 arasında puanlar. En iyi eşleşmeleri bir tabloda görürsün.
-2. **Kontrol et.** Beğendiklerini seçersin. Her ilanın şartlarını tek tek inceler; hangilerini karşıladığını, hangilerini kısmen karşıladığını, hangilerinin eksik olduğunu söyler.
-3. **Uyarla.** Yine seçersin. Her ilan için bir CV, bir ön yazı, sana notlar ve başvuru formu için önerilen cevaplar yazar (Markdown ve PDF), nereye başvuracağını söyler. Ardından ikinci bir agent bunları işe alım yöneticisi gözüyle okur; önerdiği düzeltmeler bir kez uygulanır.
-4. **Başvur.** Dosyaları okur, başvuruyu kendin gönderirsin. Hangilerini gönderdiğini söyle; onları "başvuruldu" diye işaretler, bir daha karşına çıkmazlar.
+1. **Bul.** Yeni ilanları çeker, uymayacak olanları eler (çok eski, engellenmiş bir şirket, çalışamayacağın bir yer gibi) ve kalanları CV'ne göre 0 ile 100 arasında puanlar. En iyi eşleşmeleri bir tabloda görürsün; her biri başvuru sayfasına bağlıdır ve biliniyorsa formun kaç soru sorduğu yazar.
+2. **Seç.** Hangilerine başvuracağını, hangileri için önce şartların ayrıntılı kontrolünü ya da özel bir CV istediğini söylersin.
+3. **Hazırla.** Başvuruların çoğu genel CV'n ve hazır cevaplar sayfasıyla gider (ikisi de `/cv`'den); bu saniyeler sürer ve model kullanmaz. Form kendine özgü bir şey soruyorsa o cevapları bir agent yazar. Özel CV istediğin ilan için bir CV, bir ön yazı, sana notlar ve form cevapları yazar (Markdown ve PDF); ikinci bir agent bunları işe alım yöneticisi gözüyle okur, önerdiği düzeltmeler bir kez uygulanır.
+4. **Başvur.** Linki açar, dosyaları yükler, cevapları kopyalar ve başvuruyu kendin gönderirsin. Hangilerini gönderdiğini söyle; onları "başvuruldu" diye işaretler, bir daha karşına çıkmazlar.
 
 Her adımdan önce cevabını bekler, hiçbir şeyi kendisi göndermez.
 
@@ -199,7 +201,8 @@ Sonra:
 2. `is-bul` klasörünü Claude Code'da aç.
 3. `/profile cv/yolu.pdf` çalıştır. CV'ni okur, ne aradığını sorar: roller, şehirler, uzaktan çalışma, maaş alt sınırı gibi. `profile/profile.md` (CV'ndeki bilgiler), `tercihler.md` (tercihlerin) ve `config.json` (ayarlar, PDF'lere girecek iletişim bilgilerin dahil) dosyalarını yazar.
 4. Uygulamanın model menüsünden **Sonnet 5.5**'i **medium** effort ile seç. Her adımın agent'ı kendi modeliyle çalışır; oturumda daha güçlü bir model yalnızca daha pahalıya gelir.
-5. `/apply` çalıştır.
+5. `/cv` çalıştır. Genel CV'ni ve çoğu başvuruyla giden hazır cevapları yazar; `OWNER DECIDES` yazan satırları bir kez doldur.
+6. `/apply` çalıştır; her turu yeni bir oturumda başlat, çünkü her mesaj bütün konuşmayı yeniden okur.
 
 ### Hatlar
 
@@ -223,7 +226,7 @@ Claude Code içinde:
 | `/scan [hat] [en fazla] [websearch]` | Yalnızca ilk adım: çeker, puanlar, en iyi eşleşmeleri gösterir. `websearch` ile, adaptörü olmayan şirket kariyer sayfalarında ve başvuru sitelerinde de web araması yapar. |
 | `/check <ilan>` | Tek bir ilanın şart kontrolü. |
 | `/tailor <ilan>` | Tek bir ilan için CV, ön yazı, notlar ve form cevapları. |
-| `/cv [odak] [tr]` | Hiçbir ilana bağlı olmayan, LinkedIn ve hızlı başvurular için tek bir genel CV: `out/general/` içinde `cv.md`, PDF'i ve `notes.md` (`/cv backend` için `out/general-backend/`; Türkçe için `tr` ekle, klasör `-tr` ile biter); o tür bir rol için işe alımcının gözüyle bir kez gözden geçirilir. Ön yazı yok. Önemli bir ilan için `/tailor` daha iyisini yazar. |
+| `/cv [answers] [odak] [tr]` | Hiçbir ilana bağlı olmayan, LinkedIn ve hızlı başvurular için tek bir genel CV: `out/general/` içinde `cv.md`, PDF'i, `answers.md` (formların sürekli sorduğu sorulara hazır cevaplar) ve `notes.md` (`/cv backend` için `out/general-backend/`; Türkçe için `tr` ekle, klasör `-tr` ile biter); o tür bir rol için işe alımcının gözüyle bir kez gözden geçirilir. Ön yazı yok. `/cv answers`, elindeki genel CV için yalnızca cevapları yazar. Önemli bir ilan için `/tailor` daha iyisini yazar. |
 | `/fill <id>` | Uyarlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur. Kontrol etmek, PDF'leri yüklemek ve göndermek sana kalır. |
 | `/outcome <id>` | Bir başvurudan gelen haberi tarih ve notla kaydeder: cevap, ret, mülakat, teklif ya da gönderdiğin bir hatırlatma. `/outcome silent`, başvurudan 14 gün sonra hâlâ haber gelmeyenleri listeler ve her birinin `out/` klasörüne, düzenleyip kendin göndermen için bir hatırlatma taslağı yazar. |
 | `/inbox` | Gönderdiğin başvurulara işverenlerden gelen cevapları Gmail'inde (Gmail bağlayıcısıyla) arar, her başvuru için tek bir dar aramayla; kaydedilecek cevap, ret, mülakat ve teklifleri önerir, yalnızca onayladıklarını kaydeder, hiçbir postayı göndermez, etiketlemez ya da silmez. |
@@ -267,10 +270,11 @@ Genel bir bakış için `node src/cli.ts report`, `out/dashboard.html` dosyasın
 |---|---|---|
 | 10 yeni ilanı puanlamak | Haiku 5.5 | $0,01–0,02 |
 | Bir ilanı kontrol etmek | Sonnet 5.5 | $0,12–0,18 |
+| Genel CV ile bir başvuru hazırlamak | yok | $0 |
 | Bir başvuruyu uyarlamak | Opus 5.5 | $0,40–0,50 |
-| Bir kez gözden geçirip düzeltmeleri uygulamak | Önce Sonnet 5.5, sonra Opus 5.5 | henüz ölçülmedi |
+| Bir kez gözden geçirip düzeltmeleri uygulamak | Sonnet 5.5 | $0,35 |
 
-Turu yürüten oturum da yaklaşık bir o kadar tutar: 47 ilanın puanlandığı, 4'ünün kontrol edildiği ve 2'sinin uyarlandığı bir tur, gözden geçirme adımı eklenmeden önce, toplam yaklaşık $3 tuttu. Claude aboneliğinde bunlar para yerine kullanım limitinden düşer.
+Turu yürüten oturum bunların hepsinden fazla tutar: 17 Aralık 2026'daki üç turda, üç uyarlanmış başvuru için harcanan $14,90'ın %61'i oturumundu. 0.9.0 sürümü bunu azaltmak için yapıldı; henüz ölçülmedi. Claude aboneliğinde bunlar para yerine kullanım limitinden düşer.
 
 ### Ayarlar
 
@@ -306,7 +310,7 @@ Henüz dokunmadığın kayıtlı ilanlar bu kurallara takılınca silinir.
 
 ### Kaynaklar
 
-Greenhouse, Lever ve Ashby iş panoları (`config.json` izleme listendeki şirketler), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), Algolia üzerinden Hacker News "Who is hiring" başlığı, [freehire](https://freehire.me) (birçok başvuru sitesini toplayan açık kaynaklı bir site; Türkiye'ye açık ilanlar), [kariyer.net](https://www.kariyer.net) ve LinkedIn'in herkese açık iş araması (girişsiz). `/scan websearch` ile bir web araması, şirket kariyer sayfalarındaki ve başvuru sitelerindeki (Greenhouse, Lever, Ashby, Workable ve diğerleri) tekil ilanları da bulur; LinkedIn, Indeed ve Glassdoor'daki web araması sonuçları kaydedilmez.
+Greenhouse, Lever ve Ashby iş panoları (`config.json` izleme listendeki şirketler), [Remotive](https://remotive.com), [Remote OK](https://remoteok.com), [Himalayas](https://himalayas.app), Algolia üzerinden Hacker News "Who is hiring" başlığı, [freehire](https://freehire.me) (birçok başvuru sitesini ve iş panosunu toplayan açık kaynaklı bir site; Türkiye'ye açık ilanlar ve işverenlerin kendi sayfalarındaki, Avrupa'dan ya da her yerden uzaktan çalışılabilen ilanlar, işverenin sayfasına linkle), [kariyer.net](https://www.kariyer.net) ve LinkedIn'in herkese açık iş araması (girişsiz). `/scan websearch` ile bir web araması, şirket kariyer sayfalarındaki ve başvuru sitelerindeki (Greenhouse, Lever, Ashby, Workable ve diğerleri) tekil ilanları da bulur; LinkedIn, Indeed ve Glassdoor'daki web araması sonuçları kaydedilmez.
 
 İlan verileri bu kaynaklara aittir. Her kaynağın `src/sources/index.ts` içinde en kısa çekme aralığı var; ona uy. Remotive, Remote OK ve Himalayas kaynak gösterilmesini ve geri link verilmesini ister; Himalayas ilanlarına kendi linkleri üzerinden başvurulmalıdır. kariyer.net yalnızca kişisel ve ticari olmayan kullanım için kopyalamaya izin verir ve bot kontrolü çalıştırır; adaptör robots.txt'nin izin verdiği yollarda kalır ve ilk hatada durur. freehire'ın ücretsiz API'si kişisel ve ticari olmayan kullanım içindir. LinkedIn'in şartları otomatik erişimi yasaklar; is-bul her çalıştırmada en çok 180 kadar sayfa okur, yalnızca senin kendi araman için. Hız sınırı cevabı (HTTP 429) ya da sunucu hatası giderek uzayan aralarla en çok 4 kez yeniden denenir; ret (403) asla denenmez ve is-bul hiçbir bot kontrolünü atlatmaz. Ayrıntılar `docs/sources.md` içinde.
 
