@@ -28,6 +28,20 @@ The tool's own work. Agent and skill frontmatter sets these, so they apply autom
 | Draft a reply to an employer's mail, after `mail-check` and a red-flag list | `reply` skill | Opus 5.5 | medium | Employers read it, like the tailored CV, and judging a scam or a trap decides whether to answer at all. It runs in the main session, so mail text never reaches a subagent. Not yet measured. |
 | Suggest outcomes from employers' mail | `inbox` skill | Sonnet 5.5 | medium | A few short threads per run to classify into four kinds; the owner approves every event and status change before it is recorded. Not yet measured. |
 
+Other AI platforms (since 0.11.0). `triage` and `agent` run these same agents on another platform's API (`src/ai.ts`): one call each, with the files the agent reads in the message and the files it writes in the answer. The agent file's `model` picks the stand-in below and its `effort` goes along as `reasoning_effort` (Anthropic's OpenAI-compatible API ignores that field; it is dropped for a model that refuses it). `ai.models` in `config.json` or `--model` picks another. Ids and prices per million input/output tokens, from the platforms' own pages on 2026-12-22:
+
+| Agent file | `openai` | `google` | `anthropic` |
+|---|---|---|---|
+| `haiku` | `gpt-6-luna` $0.10/$0.50 | `gemini-helium` $1.50/$7.50 | `claude-haiku-5-5` $0.10/$0.50 |
+| `sonnet` | `gpt-6.2-sol` $2/$10 | `gemini-4-neon` $3/$15 | `claude-sonnet-5-6` $2/$10 |
+| `opus` | `gpt-6.3-astra` $8/$40 | `gemini-4-carbon` $4/$20 | `claude-opus-5-6` $4/$20 |
+
+- `openrouter` takes the same three Claude models by default. `ollama` has no default: it depends on what is installed.
+- Triage on Google costs about 15 times what it does on the other two. `gemini-3.5-flash-lite` ($0.30/$2.50) is Google's cheaper one; not tried.
+- Google uses what it gets on its free tier to improve its products, and does not on the paid tier (`gemini-helium` has both, the other two are paid only).
+- No cloud model was called while building this: the calls were tested against a mock server and a local model. Without a key it was checked that all four addresses exist and that Google's API accepts the fields sent; the others ask for the key first. Before relying on a platform for triage, run `triage --compare` there: it scores the postings that have a detailed check and prints its agreement beside the stored triage's. The rule below holds for it too: more than about 1 posting in 5 off means a stronger model.
+- Local, 2026-12-22, `mimo-v2.6` (6.6 GB) in Ollama on a 12 GB graphics card, made-up profile and postings: 7 of 7 scored in the right shape, about 20 s a posting. Ollama's default context on such a card (4k tokens) is too short, so 32k was set. One posting then went through `job-checker` and `cv-tailor` (about a minute): a CV with nothing made up, form answers and notes. The review round is wasted on a model this small: all five edits of `application-reviewer` changed nothing.
+
 Developing is-bul. Pick the session's model and effort in the app:
 
 | Work | Model | Effort |

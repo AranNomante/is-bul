@@ -1,8 +1,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { agentTarget, type AiTarget, type Posting, runAgent, scoreBatch } from './ai.ts';
 import { openDb, ROOT, twinLookup } from './db.ts';
-import { LANES, saveEvaluations, VERDICTS } from './evals.ts';
+import { LANES, saveEvaluations, validate, VERDICTS } from './evals.ts';
 import { dropReason, screen, type SkipReason } from './filter.ts';
 import { guard } from './guard.ts';
 import { getStatus } from './http.ts';
@@ -48,6 +49,15 @@ const USAGE = `is-bul (run from the repository root)
       Store evaluations: each file a JSON array, or one object. --check marks detailed checks (job-checker): a check
       replaces a triage and keeps the triage's score and verdict beside it; a triage never replaces a check.
       --out then writes the saved postings as show --out does, with the new evaluation.
+  node src/cli.ts triage [--lane core|diploma|easy] [--limit 25] [--batches 4] [--flagged] [--ai <platform>] [--model <model>] [--compare]
+      pending, the job-triage agent and save-evals in one command, with the agent on another AI platform's API: up to
+      --batches batches of --limit postings (on a local server one after another, 5 postings each). A posting without a valid
+      evaluation stays pending. --compare instead scores the postings that have a detailed check, saves nothing, and prints how
+      often the model agrees with the check, next to the stored triage.
+  node src/cli.ts agent <name> "<prompt>" ["<next line of the prompt>"...] [--ai <platform>] [--model <model>]
+      One agent of .claude/agents on another AI platform's API, with the prompt the skills give it: the files it reads are
+      sent along, the files the prompt names are written. Not company-contact or web-posting-search, which need the web.
+      For both, --ai openai|google|anthropic|openrouter|ollama, or "ai" in config.json; the API key comes from the environment.
   node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--direct] [--sort newest|score] [--table|--json]
       Evaluated postings, newest first and best score first among equal ages (--sort score: best score first, then
       freshest, then remote before on-site; without --sort, config.json's application.listSort), with each posting's age in days (since first published, or first seen when
@@ -153,6 +163,9 @@ const { values: opts, positionals: args } = parseArgs({
     sheet: { type: 'boolean' },
     save: { type: 'boolean' },
     direct: { type: 'boolean' },
+    ai: { type: 'string' },
+    model: { type: 'string' },
+    compare: { type: 'boolean' },
   },
 });
 for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
@@ -471,25 +484,40 @@ function emit(data: unknown, note: string, file = opts.out): void {
   }
 }
 
+/** Postings as triage reads them, long descriptions shortened to --chars. */
+function triageRows(rest: string, ...params: (string | number | null)[]): Posting[] {
+  const rows = db
+    .prepare(`SELECT j.id, j.company, j.title, j.location, j.lane_hint AS laneHint, j.salary, j.posted_at AS postedAt, j.url, j.description
+      FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id ${rest}`)
+    .all(...params) as Posting[];
+  for (const r of rows) r.description = excerpt(String(r.description), int(opts.chars, 3500));
+  return rows;
+}
+
+const WAITING = `e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1) AND (?2 OR j.flags = '')`;
+
+/** Untriaged postings, best first. A direct link counts like one keyword in the title: the owner can apply to those without looking for the form. */
+function waitingRows(limit: number, offset: number): Posting[] {
+  return triageRows(
+    `WHERE ${WAITING} ORDER BY j.relevance + 3 * ${DIRECT} DESC, j.first_seen DESC LIMIT ?3 OFFSET ?4`,
+    opts.lane ?? null,
+    opts.flagged ? 1 : 0,
+    limit,
+    offset,
+  );
+}
+
 function pending(): void {
-  const chars = int(opts.chars, 3500);
   const limit = int(opts.limit, 10);
   const offset = int(opts.offset, 0);
   const batches = int(opts.batches, 1);
   if (batches < 1) fail('--batches must be 1 or more');
   if (batches > 1 && !opts.out?.includes('{n}')) fail('--batches needs --out with {n} in the file name, e.g. --out data/tmp/batch-{n}.json');
-  // A direct link counts like one keyword in the title: the owner can apply to those without looking for the form.
-  const query = db.prepare(`SELECT j.id, j.company, j.title, j.location, j.lane_hint AS laneHint, j.salary, j.posted_at AS postedAt, j.url, j.description
-      FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
-      WHERE e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1) AND (?4 OR j.flags = '')
-      ORDER BY j.relevance + 3 * ${DIRECT} DESC, j.first_seen DESC
-      LIMIT ?2 OFFSET ?3`);
   let total = 0;
   for (let n = 1; n <= batches; n++) {
-    const rows = query.all(opts.lane ?? null, limit, offset + (n - 1) * limit, opts.flagged ? 1 : 0);
+    const rows = waitingRows(limit, offset + (n - 1) * limit);
     // Several batches: an empty one ends the run and gets no file, so no agent is started for it.
     if (batches > 1 && !rows.length) break;
-    for (const r of rows) r.description = excerpt(String(r.description), chars);
     emit(rows, `${rows.length} postings`, opts.out?.replaceAll('{n}', String(n)));
     total += rows.length;
   }
@@ -559,6 +587,90 @@ function saveEvals(files: string[], check: boolean): void {
     }
   }
   if (opts.out && savedIds.length) show(savedIds);
+}
+
+/** The platform and model for `triage` and `agent`: --ai and --model, else `ai` in config.json. */
+function aiTarget(agentName: string): AiTarget {
+  const settings = existsSync(join(ROOT, 'config.json')) ? readConfig().ai : undefined;
+  return agentTarget(agentName, settings, { ai: opts.ai, model: opts.model });
+}
+
+type Score = { id: string; score: number; verdict: string };
+
+/** `triage`: a whole triage run on another AI platform (src/ai.ts), with no agent app; with --compare, a test of that platform. */
+async function triage(): Promise<void> {
+  const target = aiTarget('job-triage');
+  const local = target.baseUrl.startsWith('http:');
+  const size = int(opts.limit, local ? 5 : 25);
+  const rows = opts.compare
+    ? triageRows(`WHERE e.kind = 'check' AND e.triage_score IS NOT NULL ORDER BY e.evaluated_at DESC LIMIT ?1`, size * int(opts.batches, 1000))
+    : waitingRows(size * int(opts.batches, 4), 0);
+  if (!rows.length) {
+    console.log(opts.compare ? 'No triaged posting has a detailed check yet: run /check on a few first' : 'Nothing is waiting for triage');
+    return;
+  }
+  const batches = Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => ({ n: i + 1, batch: rows.slice(i * size, (i + 1) * size) }));
+  console.log(`${rows.length} postings in ${batches.length} batch(es) to ${target.model} at ${new URL(target.baseUrl).host}`);
+  const scored = new Map<string, Score>();
+  const accept = (evaluations: unknown[]) => {
+    const items = evaluations as Score[];
+    const problems = items.map(validate);
+    const { ids, errors } = opts.compare
+      ? { ids: items.filter((_, i) => !problems[i]).map((e) => e.id), errors: items.flatMap((e, i) => (problems[i] ? [`${e.id}: ${problems[i]}`] : [])) }
+      : saveEvaluations(db, items, false, now());
+    for (const e of items) if (ids.includes(e.id)) scored.set(e.id, e);
+    return { ids, errors };
+  };
+  await mapLimit(batches, local ? 1 : 4, async ({ n, batch }) => {
+    try {
+      const { left, problems, tokensIn, tokensOut } = await scoreBatch(n, batch, target, accept);
+      console.log(`batch ${n}: ${batch.length - left.length} of ${batch.length} scored, ${tokensIn} tokens in, ${tokensOut} out`);
+      if (left.length) throw new Error(problems.join('\n'));
+    } catch (e) {
+      console.error(`batch ${n}: ${e instanceof Error ? e.message : e}`);
+      process.exitCode = 1;
+    }
+  });
+  if (!scored.size) return;
+  if (opts.compare) {
+    compareWithChecks(scored, target.model);
+    return;
+  }
+  const verdicts = VERDICTS.map((v) => `${[...scored.values()].filter((e) => e.verdict === v).length} ${v}`).join(', ');
+  const waiting = db
+    .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE ${WAITING}`)
+    .get(opts.lane ?? null, opts.flagged ? 1 : 0);
+  console.log(`\n${scored.size} scored: ${verdicts}; ${waiting?.n} still waiting${opts.lane ? ` in ${opts.lane}` : ''}. The best: node src/cli.ts list --days 1 --min 60 --table`);
+}
+
+/** How close a model comes to the detailed checks, next to the triage stored before each check. */
+function compareWithChecks(scored: Map<string, Score>, model: string): void {
+  const rows = (
+    db
+      .prepare(`SELECT job_id AS id, score, verdict, triage_score, triage_verdict FROM evaluations WHERE kind = 'check' AND triage_score IS NOT NULL`)
+      .all() as (Score & { triage_score: number; triage_verdict: string })[]
+  ).filter((r) => scored.has(r.id));
+  const line = (name: string, of: (r: (typeof rows)[number]) => { score: number; verdict: string }) => {
+    const same = rows.filter((r) => of(r).verdict === r.verdict).length;
+    const off = rows.reduce((sum, r) => sum + Math.abs(of(r).score - r.score), 0) / rows.length;
+    return `  ${name}: same verdict on ${same} of ${rows.length}, score ${off.toFixed(1)} points off on average`;
+  };
+  console.log('\nAgainst the detailed checks (nothing saved):');
+  console.log(line('stored triage', (r) => ({ score: r.triage_score, verdict: r.triage_verdict })));
+  console.log(line(model, (r) => scored.get(r.id) as Score));
+}
+
+/** `agent`: one agent on another AI platform, for an agent app that cannot start subagents. Only its reply goes to stdout. */
+async function agent(name: string, prompt: string): Promise<void> {
+  const target = aiTarget(name);
+  const { reply, files, problems, tokensIn, tokensOut } = await runAgent(name, prompt, target);
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(ROOT, file)), { recursive: true });
+    writeFileSync(join(ROOT, file), text);
+  }
+  if (reply) console.log(reply);
+  console.error([`${target.model}: ${tokensIn} tokens in, ${tokensOut} out`, ...Object.keys(files).map((f) => `wrote ${f}`), ...problems].join('\n'));
+  if (problems.length) process.exitCode = 1;
 }
 
 function list(): void {
@@ -1045,6 +1157,13 @@ switch (command) {
   case 'save-evals':
     arg(0, 'save-evals <file.json> [<file.json>...] [--check] [--out <file>]');
     saveEvals(args, !!opts.check);
+    break;
+  case 'triage':
+    await triage().catch((e: Error) => fail(e.message));
+    break;
+  case 'agent':
+    arg(1, 'agent <name> "<prompt>" ["<next line of the prompt>"...] [--ai <platform>] [--model <model>]');
+    await agent(args[0] as string, args.slice(1).join('\n')).catch((e: Error) => fail(e.message));
     break;
   case 'list':
     list();
