@@ -16,7 +16,7 @@ The procedures name Claude Code's tools. Do the same job with yours:
 | The same, and your app has no subagents | With `ai` in `config.json`: `node src/cli.ts agent <name> "<the prompt>"`, a prompt of several lines as one quoted argument per line; for the triage of `/scan`, `node src/cli.ts triage` does the batches, the agents and the saving at once. Without `ai`: do the agent's work yourself, one prompt at a time, by its file. |
 | AskUserQuestion, **Stop** | Ask in chat and wait for the answer. |
 | WebSearch, WebFetch | Your web search and page reader. Without them, say so and ask the owner to paste the text. |
-| `preview_start`, `browser_batch`, `navigate`, `read_page`, `form_input`, `file_upload` and other browser tools | Your own browser tool, for the same steps and within the same limits. Without one, the owner reads the form and fills it in from `out/<job>/sheet.md`. |
+| `preview_start`, `browser_batch`, `navigate`, `read_page`, `form_input`, `file_upload` and other browser tools | Your own browser tool, for the same steps and within the same limits. Only for reading a form: the owner's own browser fills it, through `node src/cli.ts filler`. Without a browser tool, ask the owner to paste the form's questions. |
 | The Gmail connector | Your mail connector, to search and read only. Without one, the owner pastes the mail. |
 | ToolSearch | Skip it. |
 

@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { agentTarget, type AiTarget, type Posting, runAgent, scoreBatch } from './ai.ts';
@@ -11,15 +11,16 @@ import { appliedPostings } from './inbox.ts';
 import { checkMail, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, markdownToPdf, parseCheck, pdfPages, sourceCvPath } from './pdf.ts';
-import { type ListRow, listTable, ORDER } from './list.ts';
-import { renderDashboard, reportData, STATUSES } from './report.ts';
+import { openInBrowser, writeFiller } from './filler.ts';
+import { FRESH_POINTS, type ListRow, listTable, ORDER } from './list.ts';
+import { cvKind, renderDashboard, replyVerdict, reportData, STATUSES } from './report.ts';
 import { applySheet, claimsNoLetter, type SheetJob, sheetFiles } from './sheet.ts';
 import { type Alive, aliveRequest, boardJob, judgeAlive } from './sources/alive.ts';
 import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, formPage, openQuestions, OWNER_LINK_SOURCES, permitQuestion, videoQuestion } from './sources/forms.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { parseWebResults } from './sources/websearch.ts';
-import { dedupeKey, excerpt, mergeLocations } from './text.ts';
+import { dedupeKey, excerpt, hiringEmail, mergeLocations } from './text.ts';
 import type { Config, RawJob } from './types.ts';
 import { evalRows, GOOD_FIT_SCORE, rankGaps } from './upskill.ts';
 
@@ -34,7 +35,8 @@ const USAGE = `is-bul (run from the repository root)
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
   node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--batches 1] [--chars 3500] [--flagged] [--out <file>]
-      Untriaged postings as JSON, most relevant first, a direct application link counting like one keyword in the title;
+      Untriaged postings as JSON, most relevant first, a direct application link counting like one keyword in the title, a
+      posting of the last week like one more and one of the last 3 days like two;
       flagged postings only with --flagged, after the owner allows it.
       A description over --chars loses its boilerplate lines first, then keeps its opening and the later lines that name
       requirements, location or pay; "[...]" marks a gap. --batches N writes up to N files of --limit postings each, to
@@ -43,7 +45,7 @@ const USAGE = `is-bul (run from the repository root)
       Postings with their evaluation and flags, as JSON. For several, --out names the files with {id} for the posting id,
       ":" written as "_" (data/tmp/apply-{id}.json). --alive then runs alive on them, in the same call. --fit adds cvFit:
       which of config.json's keywords the posting names are on the general CV (out/general/cv.md, or --from's) and which
-      are not, the keyword match an ATS makes.
+      are not, the keyword match an ATS makes. hiringEmail is the address the posting gives for applications, when it has one.
       With --out, pending and show write the JSON to files and print one line each.
   node src/cli.ts save-evals <file.json> [<file.json>...] [--check] [--out <file>]
       Store evaluations: each file a JSON array, or one object. --check marks detailed checks (job-checker): a check
@@ -62,7 +64,7 @@ const USAGE = `is-bul (run from the repository root)
       Evaluated postings, newest first and best score first among equal ages (--sort score: best score first, then
       freshest, then remote before on-site; without --sort, config.json's application.listSort), with each posting's age in days (since first published, or first seen when
       the source gives no date); --days counts back from the evaluation date. --table prints a numbered Markdown table with
-      each posting's link, postings over 30 days old marked; its Form column says what applying takes: how many questions the
+      each posting's link, new postings (3 days) and those over 21 days old marked; its Form column says what applying takes: how many questions the
       form requires beyond name, contact details and CV, "direct" when that is unknown, "email", or "your link" when the owner
       has to find the form behind the source's sign-in. --direct leaves those last ones out and counts them.
   node src/cli.ts status <id> [<id>...] <status> [--note "..."]
@@ -95,7 +97,8 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts stats
       Counts by source, status and lane, and how detailed checks moved the triage's scores and verdicts.
   node src/cli.ts report [--out <file>]
-      One offline HTML page from the database, read-only: funnel by status, postings by source and lane, score histogram,
+      One offline HTML page from the database, read-only: funnel by status, what came of the applications (by posting age when
+      sent, source, general or tailored CV, eligibility, score and lane), postings by source and lane, score histogram,
       evaluations and average score per week. Written to out/dashboard.html, or --out; prints the path.
   node src/cli.ts upskill [--min-score 45] [--limit 30]
       Requirements marked missing in saved evaluations, read-only: postings at or above --min-score (good fit) where each
@@ -119,6 +122,11 @@ const USAGE = `is-bul (run from the repository root)
       email.md, if there, to email.txt with the same contact details; prints where to apply and what to send.
       Needs pandoc and Chrome or Edge; with pdftotext it also reads the CV PDF back and reports what an ATS would lose.
       --sheet then runs sheet --save on them, in the same call, and prints here only what needs fixing.
+      Once out/filler/ exists it is brought up to date too.
+  node src/cli.ts filler [<id>...]
+      Writes out/filler/, a browser extension the owner loads once: on a form they opened, its button fills the empty fields
+      with form.md's answers and the contact details from config.json and attaches the PDFs. It never submits. Holds every
+      prepared posting not yet applied to; with ids, opens each one's form in the default browser. Prints how to load it.
   node src/cli.ts sheet <id|folder> [<id|folder>...] [--save]
       What to send and where, read-only: the posting and form URLs, the folder's files as Markdown links (to upload, edit
       and read), missing PDFs, email.txt, form.md and the "check before sending" part of notes.md. --save writes it to
@@ -496,10 +504,13 @@ function triageRows(rest: string, ...params: (string | number | null)[]): Postin
 
 const WAITING = `e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1) AND (?2 OR j.flags = '')`;
 
-/** Untriaged postings, best first. A direct link counts like one keyword in the title: the owner can apply to those without looking for the form. */
+/**
+ * Untriaged postings, best first. A direct link counts like one keyword in the title: the owner can apply to those without looking
+ * for the form. Fresh ones go first too (`FRESH_POINTS`), so a round's limit is not spent on postings that are nearly filled.
+ */
 function waitingRows(limit: number, offset: number): Posting[] {
   return triageRows(
-    `WHERE ${WAITING} ORDER BY j.relevance + 3 * ${DIRECT} DESC, j.first_seen DESC LIMIT ?3 OFFSET ?4`,
+    `WHERE ${WAITING} ORDER BY j.relevance + 3 * ${DIRECT} + ${FRESH_POINTS} DESC, j.first_seen DESC LIMIT ?3 OFFSET ?4`,
     opts.lane ?? null,
     opts.flagged ? 1 : 0,
     limit,
@@ -547,7 +558,8 @@ function show(refs: string[]): void {
     }
     const evaluation = db.prepare('SELECT * FROM evaluations WHERE job_id = ?').get(String(job.id));
     if (evaluation) evaluation.requirements = JSON.parse(String(evaluation.requirements));
-    let note = `${job.company} - ${job.title}${job.flags ? ` (FLAGGED: ${job.flags})` : ''}`;
+    const email = hiringEmail(String(job.description));
+    let note = `${job.company} - ${job.title}${job.flags ? ` (FLAGGED: ${job.flags})` : ''}${email ? `; HIRING ADDRESS: ${email}` : ''}`;
     let cvFit: { cv: string; found: string[]; missing: string[] } | null | undefined;
     if (opts.fit) {
       cvFit = cv && { cv: cv.rel, ...keywordFit(String(job.description), cv.text, cv.keywords) };
@@ -558,7 +570,7 @@ function show(refs: string[]): void {
           ? `; general CV has ${cvFit.found.length}/${n} posting terms${cvFit.missing.length ? `, missing: ${cvFit.missing.join(', ')}` : ''}`
           : '; general CV: the posting names none of the keywords';
     }
-    emit({ ...job, evaluation: evaluation ?? null, ...(opts.fit ? { cvFit } : {}) }, refs.length > 1 ? `${job.id} ${note}` : note, opts.out?.replaceAll('{id}', fileId(String(job.id))));
+    emit({ ...job, ...(email ? { hiringEmail: email } : {}), evaluation: evaluation ?? null, ...(opts.fit ? { cvFit } : {}) }, refs.length > 1 ? `${job.id} ${note}` : note, opts.out?.replaceAll('{id}', fileId(String(job.id))));
   }
 }
 
@@ -913,8 +925,14 @@ function stats(): void {
 function report(): void {
   const file = resolve(opts.out ?? join(ROOT, 'out', 'dashboard.html'));
   mkdirSync(join(file, '..'), { recursive: true });
-  writeFileSync(file, renderDashboard(reportData(db), now().slice(0, 10)));
-  console.log(`Wrote ${file}`);
+  // The general CVs of today (out/general, out/general-<focus>), to tell a copy of one from a tailored CV.
+  const out = join(ROOT, 'out');
+  const generals = (existsSync(out) ? readdirSync(out) : [])
+    .filter((d) => /^general(-|$)/.test(d) && existsSync(join(out, d, 'cv.md')))
+    .map((d) => readFileSync(join(out, d, 'cv.md'), 'utf8'));
+  const data = reportData(db, (id) => cvKind(outFolder(id), generals));
+  writeFileSync(file, renderDashboard(data, now().slice(0, 10)));
+  console.log(`Wrote ${file}\n${replyVerdict(data.replies)}`);
 }
 
 function upskill(): void {
@@ -1049,6 +1067,7 @@ function pdf(refs: string[]): void {
       process.exitCode = 1;
     }
   });
+  if (existsSync(FILLER)) updateFiller();
 }
 
 function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
@@ -1106,6 +1125,32 @@ function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
   if (parseReport.length) console.log(`ATS parse check of the CV PDF (pdftotext):\n${parseReport.map((l) => `  - ${l}`).join('\n')}`);
   if (missing.size) console.log(`Left out, not in config.json "contact": ${[...missing].join(' ')}. Add them there and run pdf again to include them`);
   if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) say(`After applying: node src/cli.ts status ${job.id} applied`);
+}
+
+const FILLER = join(ROOT, 'out', 'filler');
+
+/** Every posting with a CV PDF that waits for the owner to apply. */
+function updateFiller(): ReturnType<typeof writeFiller> {
+  const jobs = db.prepare("SELECT id, company, title, url, apply_url, status FROM jobs WHERE status IN ('new', 'evaluated', 'saved')").all() as unknown as SheetJob[];
+  const { contact = {}, homeCity } = readConfig();
+  return writeFiller(FILLER, jobs.map((job) => ({ job, folder: outFolder(job.id) })), contact, homeCity);
+}
+
+/** `filler [<id>...]`: src/filler.ts. */
+function filler(ids: string[]): void {
+  const postings = updateFiller();
+  console.log(`${postings.length} prepared postings in ${FILLER}`);
+  for (const id of ids) {
+    const posting = postings.find((p) => p.id === id);
+    if (!posting) {
+      console.error(`${id}: not prepared, or already applied to: it needs a CV PDF in ${outFolder(id)}`);
+      process.exitCode = 1;
+      continue;
+    }
+    openInBrowser(posting.urls[0] as string);
+    console.log(`Opened: ${posting.name}, ${posting.urls[0]}`);
+  }
+  console.log(`Not loaded yet? Once, in the browser your links open in: chrome://extensions (edge://extensions, opera://extensions), Developer mode on, "Load unpacked", choose ${FILLER}, then pin "is-bul form filler".`);
 }
 
 /** `sheet <id|folder> [<id|folder>...]`: src/sheet.ts; reads only, but for `sheet.md` with --save. */
@@ -1212,6 +1257,9 @@ switch (command) {
       console.log('\n======\n');
       sheet(args, true);
     }
+    break;
+  case 'filler':
+    filler(args);
     break;
   case 'sheet':
     arg(0, 'sheet <id|folder> [<id|folder>...] [--save]');

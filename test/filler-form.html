@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Acme: Engineer</title>
+<!-- A dummy application form with the parts real boards have. Any way of sending it leaves a paragraph saying SUBMITTED behind. -->
+<style>.trap { position: absolute; left: -9999px } .hidden { opacity: 0; position: absolute }</style>
+<form action="submitted.html" novalidate>
+  <div><input type="file" id="autofill"><p>Autofill from resume</p></div>
+  <label>First Name * <input id="first_name" required></label>
+  <label>Last Name * <input id="last_name" required></label>
+  <label>Email * <input id="email" type="email" required></label>
+  <label for="phone">Phone</label> <input id="phone" type="tel">
+  <label>LinkedIn Profile <input id="linkedin"></label>
+  <label>Referrer's email <input id="referrer" type="email"></label>
+  <label for="why">Why do you want to work at Acme? *</label> <textarea id="why" required></textarea>
+  <label>Expected yearly salary in USD * <input id="salary" type="number" required></label>
+  <label>Which level fits you best? <select id="level"><option value="">Please select</option><option value="mid">Mid</option><option value="senior">Senior</option></select></label>
+  <label>Describe yourself in ten characters * <input id="short" maxlength="10" required></label>
+  <label>What is your notice period? <input id="kept" value="typed by the owner"></label>
+  <label>Password <input id="password" type="password"></label>
+  <label>Your birth date * <input id="birth" required></label>
+  <label class="trap">Your name <input id="trap"></label>
+  <div>
+    <div>Location *</div>
+    <div class="control"><input id="location" role="combobox" aria-autocomplete="list"><span></span></div>
+  </div>
+  <fieldset>
+    <legend>Are you authorized to work in Turkey? *</legend>
+    <label><input type="radio" name="authorized" value="yes" class="hidden"> Yes</label>
+    <label><input type="radio" name="authorized" value="no" class="hidden"> No</label>
+  </fieldset>
+  <fieldset>
+    <legend>Which of these have you used?</legend>
+    <label><input type="checkbox" name="tools" value="sql"> SQL</label>
+    <label><input type="checkbox" name="tools" value="rust"> Rust</label>
+    <label><input type="checkbox" name="tools" value="go"> Go</label>
+  </fieldset>
+  <div>
+    <label>Do you need visa sponsorship?</label>
+    <div id="sponsorship"><button type="button" aria-pressed="false">Yes</button><button type="button" aria-pressed="false">No</button><input type="checkbox" class="hidden" tabindex="-1"></div>
+  </div>
+  <div><label for="resume">Attach</label><input type="file" id="resume" name="resume"></div>
+  <label><input type="checkbox" id="consent"> I agree to the privacy policy *</label>
+  <button type="submit">Apply</button>
+  <button>Submit Application</button>
+  <button type="button" id="lever">SUBMIT APPLICATION</button>
+  <button type="button" aria-pressed="false" id="toggle">Send it now</button>
+</form>
+<ul id="list"></ul>
+<pre id="out"></pre>
+<script>
+  const form = document.querySelector('form');
+  const events = [];
+  const submitted = () => (document.body.appendChild(document.createElement('p')).textContent = 'SUBMITTED');
+  document.querySelector('#lever').onclick = submitted;
+  document.querySelector('#toggle').onclick = submitted;
+  // A page that tries to send itself as soon as a field changes.
+  document.querySelector('#level').onchange = () => form.requestSubmit();
+  for (const type of ['keydown', 'keypress', 'keyup']) document.addEventListener(type, (e) => events.push(`${type} ${e.key}`), true);
+  document.addEventListener('click', (e) => e.target.matches('[type=radio], [type=checkbox], [role=option], #sponsorship button') || events.push(`click ${e.target.outerHTML}`), true);
+  for (const b of document.querySelectorAll('#sponsorship button')) b.onclick = () => b.setAttribute('aria-pressed', 'true');
+  // A searchable list that answers late and keeps its choice beside the input.
+  const list = document.querySelector('#list');
+  const input = document.querySelector('#location');
+  input.oninput = () => {
+    list.replaceChildren();
+    if (!input.value) return;
+    setTimeout(() => {
+      for (const place of ['Izmir, Türkiye', 'Izmirli, Bulgaria', 'Izmit, Türkiye'].filter((p) => p.startsWith(input.value))) {
+        const option = document.createElement('li');
+        option.role = 'option';
+        option.textContent = place;
+        option.onclick = () => {
+          input.nextElementSibling.textContent = place;
+          input.value = '';
+          list.replaceChildren();
+        };
+        list.append(option);
+      }
+    }, 400);
+  };
+  function report({ left }) {
+    const values = {};
+    for (const id of ['first_name', 'last_name', 'email', 'phone', 'linkedin', 'referrer', 'why', 'salary', 'level', 'short', 'kept', 'password', 'birth', 'trap']) values[id] = document.getElementById(id).value;
+    values.location = input.nextElementSibling.textContent;
+    values.authorized = [...document.querySelectorAll('[name=authorized]:checked')].map((el) => el.value).join();
+    values.tools = [...document.querySelectorAll('[name=tools]:checked')].map((el) => el.value).join();
+    values.sponsorship = [...document.querySelectorAll('#sponsorship [aria-pressed=true]')].map((el) => el.textContent).join();
+    values.consent = String(document.querySelector('#consent').checked);
+    for (const id of ['autofill', 'resume']) values[id] = [...document.getElementById(id).files].map((f) => f.name).join();
+    document.querySelector('#out').textContent = JSON.stringify({ values, events, left: left.sort() });
+  }
+</script>

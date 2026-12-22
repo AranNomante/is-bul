@@ -6,7 +6,7 @@ A local CLI plus Claude Code skills and subagents. LLM work runs through Claude 
 
 ## Usage
 
-The commands are the skills in `.claude/skills/`; each `SKILL.md` holds its procedure. `/apply` runs a whole round. No command ever sends or submits anything for the owner; `/apply` and `/fill` attach the CV to a form the owner picked, and some boards store the file at once. `docs/architecture.md` describes every command in full, and `node src/cli.ts` with no arguments prints the CLI's. Checks: `npm test`, `npm run typecheck`.
+The commands are the skills in `.claude/skills/`; each `SKILL.md` holds its procedure. `/apply` runs a whole round. No command ever sends or submits anything for the owner; the form filler (`filler`) attaches the CV to a form the owner picked when they click its button, and some boards store the file at once. `docs/architecture.md` describes every command in full, and `node src/cli.ts` with no arguments prints the CLI's. Checks: `npm test`, `npm run typecheck`.
 
 ## Layout
 
@@ -15,7 +15,7 @@ The commands are the skills in `.claude/skills/`; each `SKILL.md` holds its proc
 - `src/db.ts`: SQLite through `node:sqlite`, in `data/isbul.db`: `jobs`, `evaluations`, `fetch_log`, `events`. An older database gets new columns with no row changed. `src/evals.ts`: evaluation checks and saving.
 - `src/ai.ts`: the agents of `.claude/agents/` as API calls to another AI platform. Only the prompt decides which files an agent reads and writes, so keep its `Label: path.` form in the skills.
 - `src/cli.ts`: the commands; the other modules are named for what they serve (`pdf`, `sheet`, `list`, `report`, `upskill`, `inbox`, `mail`, `html`, `outcome`, `text`).
-- `config.json` (gitignored; shape in `config.example.json` and `src/types.ts`): everything about the candidate the code needs. Its `contact` is read only by `pdf`, `sheet --save`, `outcome --silent` and `/fill`, and never passed to a subagent.
+- `config.json` (gitignored; shape in `config.example.json` and `src/types.ts`): everything about the candidate the code needs. Its `contact` is read only by `pdf`, `sheet --save`, `outcome --silent` and `filler`, and never passed to a subagent.
 - `docs/evaluation.md`: the evaluation shape and scoring rubric. `docs/architecture.md`: the commands and modules in full. `docs/sources.md`: each source's rules. `docs/models.md`: which model does what, and why.
 - `.claude/agents/`, `.claude/skills/`: the LLM side. `.agents/skills/` only points there, for other agent apps; a changed description or a new skill goes into both (`test/skills.test.ts`).
 
