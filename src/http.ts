@@ -8,9 +8,9 @@ const HEADERS = {
 };
 
 /** Retries after a 429 or a 5xx, waiting 1, 2, 4 and 8 s (plus up to 0.5 s), or what Retry-After asks if that is 60 s or less. */
-const MAX_RETRIES = 4;
+export const MAX_RETRIES = 4;
 const MAX_WAIT_MS = 60_000;
-const RETRY_STATUS = (status: number): boolean => status === 429 || status >= 500;
+export const RETRY_STATUS = (status: number): boolean => status === 429 || status >= 500;
 
 /** How long to wait before retry `attempt` (0-based); null when Retry-After asks for longer than MAX_WAIT_MS. */
 export function retryDelay(attempt: number, retryAfter: string | null, jitter = Math.random()): number | null {

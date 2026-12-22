@@ -2,7 +2,7 @@
 
 is-bul finds jobs in and from Turkey that fit the owner's CV: it fetches postings, scores them against the profile (including side fields their degrees or experience open), checks requirements, prepares applications and tracks them. It is for the owner's own applications, not a product; the repository is public.
 
-A local CLI plus Claude Code skills and subagents. LLM work runs through Claude Code, so there is no API key and no SDK dependency.
+A local CLI plus Claude Code skills and subagents. LLM work runs through Claude Code, with no API key. Other agent apps start from `AGENTS.md`, and the CLI's `triage` and `agent` can call another AI platform's API instead. No SDK dependency.
 
 ## Usage
 
@@ -13,10 +13,11 @@ The commands are the skills in `.claude/skills/`; each `SKILL.md` holds its proc
 - `src/sources/`: one adapter per source, each returning `RawJob[]` (`src/types.ts`); `src/sources/index.ts` lists them with their minimum fetch interval.
 - `src/filter.ts`: the cheap pre-filter. Nothing reaches a model without passing it, and `fetch` deletes stored postings it now drops that the owner has not acted on. `src/guard.ts`: the integrity check before it (invisible characters, lines addressed to an AI); flagged postings wait for the owner's yes.
 - `src/db.ts`: SQLite through `node:sqlite`, in `data/isbul.db`: `jobs`, `evaluations`, `fetch_log`, `events`. An older database gets new columns with no row changed. `src/evals.ts`: evaluation checks and saving.
+- `src/ai.ts`: the agents of `.claude/agents/` as API calls to another AI platform. Only the prompt decides which files an agent reads and writes, so keep its `Label: path.` form in the skills.
 - `src/cli.ts`: the commands; the other modules are named for what they serve (`pdf`, `sheet`, `list`, `report`, `upskill`, `inbox`, `mail`, `html`, `outcome`, `text`).
 - `config.json` (gitignored; shape in `config.example.json` and `src/types.ts`): everything about the candidate the code needs. Its `contact` is read only by `pdf`, `sheet --save`, `outcome --silent` and `/fill`, and never passed to a subagent.
 - `docs/evaluation.md`: the evaluation shape and scoring rubric. `docs/architecture.md`: the commands and modules in full. `docs/sources.md`: each source's rules. `docs/models.md`: which model does what, and why.
-- `.claude/agents/`, `.claude/skills/`: the LLM side.
+- `.claude/agents/`, `.claude/skills/`: the LLM side. `.agents/skills/` only points there, for other agent apps; a changed description or a new skill goes into both (`test/skills.test.ts`).
 
 ## Conventions
 
@@ -33,7 +34,7 @@ The commands are the skills in `.claude/skills/`; each `SKILL.md` holds its proc
 ## Privacy
 
 - `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` hold personal data and are gitignored. Keep contact details out of `profile/profile.md`.
-- The CV, the profile and the evaluations stay on this machine.
+- The CV, the profile and the evaluations stay on this machine, apart from what the model provider reads: Claude, or the platform the owner names with `--ai` or `ai` in `config.json`. Never pick one because its key is in the environment.
 - Gmail (`/inbox`, `/reply`): only the connector's search and read tools, one narrow search per application. Mail text reaches the model provider like any connector result, but nothing from it stays on disk, and the database gets only the events the owner approves. In full: `docs/architecture.md`.
 
 ## Sources

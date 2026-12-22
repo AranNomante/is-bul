@@ -49,7 +49,7 @@ export interface Config {
   kariyerSearches: string[];
   /** freehire.me search queries (`q`, up to 5 alternatives joined by OR), at most 20; each runs once per scope in src/sources/freehire.ts. */
   freehireSearches?: string[];
-  /** LinkedIn guest job searches, at most 6. Optional: without them LinkedIn is not fetched. */
+  /** LinkedIn guest job searches, at most 12. Optional: without them LinkedIn is not fetched. */
   linkedinSearches?: LinkedinSearch[];
   companies: Company[];
   /**
@@ -77,6 +77,8 @@ export interface Config {
   skipAiInterviews?: boolean;
   /** How `/apply`, `/tailor` and `/fill` treat application forms. */
   application?: ApplicationRules;
+  /** Optional: the AI platform that `agent` and `triage` call (src/ai.ts). Without it they need --ai. */
+  ai?: AiSettings;
   /** Optional: fills the placeholders in tailored CVs and cover letters when `pdf` makes the PDFs. Never sent to an agent. */
   contact?: Contact;
 }
@@ -104,6 +106,20 @@ export interface ApplicationRules {
   skipVideoForms?: boolean;
   /** The order `list` uses without --sort: `newest` (the default) or `score` (best score, then freshest, then remote first). */
   listSort?: 'newest' | 'score';
+}
+
+/** The models the files in `.claude/agents/` name. */
+export type ClaudeModel = 'haiku' | 'sonnet' | 'opus';
+
+export interface AiSettings {
+  /** A platform src/ai.ts knows, or any name for the server at `baseUrl`. */
+  provider: string;
+  /** An OpenAI-compatible API, up to and without `/chat/completions`. */
+  baseUrl?: string;
+  /** The environment variable that holds the API key. The key itself never goes into this file. */
+  keyEnv?: string;
+  /** The model that stands in for each Claude model. */
+  models?: Partial<Record<ClaudeModel, string>>;
 }
 
 /** An empty string means the owner has none: `pdf` leaves it out without asking for it. */

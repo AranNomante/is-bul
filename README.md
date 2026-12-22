@@ -4,7 +4,7 @@
 
 ## English
 
-is-bul finds jobs that fit your CV, in Turkey or remote from Turkey, and gets your applications ready. It collects postings from job boards, scores them against your CV, links you to the application forms, and prepares each application with your general CV or with a CV and cover letter tailored to it. It runs on your own computer, inside [Claude Code](https://claude.com/claude-code). You choose at every step, and you send every application yourself.
+is-bul finds jobs that fit your CV, in Turkey or remote from Turkey, and gets your applications ready. It collects postings from job boards, scores them against your CV, links you to the application forms, and prepares each application with your general CV or with a CV and cover letter tailored to it. It runs on your own computer, inside [Claude Code](https://claude.com/claude-code) or with [another AI platform](#other-ai-platforms), such as OpenAI, Google or a model on your own machine. You choose at every step, and you send every application yourself.
 
 > **Shortcut:** clone the repository, open the folder in Claude Code and ask it to install and set up is-bul.
 
@@ -24,7 +24,7 @@ It waits for your answer before every step and never sends anything itself.
 You need:
 
 - [Node.js](https://nodejs.org) 24 or newer. Nothing to install with npm: is-bul has no runtime dependencies.
-- [Claude Code](https://claude.com/claude-code), with a Claude subscription or an Anthropic API account. The desktop app is best: its built-in browser reads application forms and fills them in.
+- [Claude Code](https://claude.com/claude-code), with a Claude subscription or an Anthropic API account. The desktop app is best: its built-in browser reads application forms and fills them in. To use something else, see [Other AI platforms](#other-ai-platforms).
 - `pdftotext`, to read your CV. Git for Windows ships it; on macOS or Linux install poppler (`brew install poppler`, `apt install poppler-utils`).
 - For the PDFs: [pandoc](https://pandoc.org/installing.html) (`winget install JohnMacFarlane.Pandoc`, `brew install pandoc`, `apt install pandoc`) and Chrome, Edge or Chromium. Without them you get the Markdown files only (see Troubleshooting below).
 
@@ -70,6 +70,51 @@ In Claude Code:
 
 A `<posting>` is the id from the last column of is-bul's tables (such as `greenhouse:acme:1234`), a link, or the posting's text pasted in.
 
+### Other AI platforms
+
+is-bul is built for Claude Code and measured there. There are two ways to use it with something else.
+
+**In another agent app.** Open the `is-bul` folder in it. It reads `AGENTS.md` and finds the commands in `.agents/skills/`:
+
+| App | How to start a command |
+|---|---|
+| OpenAI Codex (CLI, IDE extension or the ChatGPT desktop app) | `$apply`. It asks before a command that needs the network, such as `fetch`: allow it. |
+| Google Antigravity | `/apply` |
+| Gemini CLI, Copilot, Cursor and others | Ask in chat: "run the apply command". |
+
+Whether forms are filled for you, agents run side by side and mail is searched depends on the app. Without a browser you fill in the form yourself from `sheet.md`.
+
+**Through an API, with no agent app.** Two commands of the CLI call a model themselves: `triage` scores the waiting postings, and `agent` runs one of the agents in `.claude/agents/`, such as `job-checker` or `cv-tailor`.
+
+```sh
+node src/cli.ts fetch
+node src/cli.ts triage --ai openai
+node src/cli.ts list --days 1 --min 60 --table
+```
+
+| `--ai` | The API key goes in this environment variable |
+|---|---|
+| `openai` | `OPENAI_API_KEY` |
+| `google` | `GEMINI_API_KEY` |
+| `anthropic` | `ANTHROPIC_API_KEY` |
+| `openrouter` | `OPENROUTER_API_KEY` |
+| `ollama` (a model on your own computer) | None. Name the model with `--model`, and set Ollama's context length to 32k tokens or more: its default is too short on most graphics cards. |
+
+To make one the default, pick other models or use any other OpenAI-compatible server, add `ai` to `config.json`. `models` names the stand-in for each Claude model the agents ask for; only a server is-bul does not know needs `baseUrl` and `keyEnv` (the name of the variable, never the key itself):
+
+```json
+"ai": {
+  "provider": "my-server",
+  "baseUrl": "https://ai.example.com/v1",
+  "keyEnv": "MY_SERVER_KEY",
+  "models": { "haiku": "small-model", "sonnet": "middle-model", "opus": "large-model" }
+}
+```
+
+- **Is it good enough?** `node src/cli.ts triage --compare --ai <platform>` scores the postings you already had checked in detail, saves nothing, and shows how often the model agrees with the check. `docs/models.md` lists the default models and their prices.
+- **Overnight.** `fetch` and `triage` need no chat, so a scheduled task can run both every night and the scored list is ready in the morning.
+- **Your data.** The platform you name gets your profile, your preferences and the postings, and your CV's text when it tailors one. Google uses what it gets on its free tier to improve its products, and does not on the paid tier. A model that Ollama runs on your own computer sends nothing out; Ollama's cloud models (`cloud` in the name) do.
+
 ### What you get
 
 For each posting you apply to, a folder `out/<id>/` (every `:` in the id becomes `_`) with the files it needs:
@@ -80,7 +125,7 @@ For each posting you apply to, a folder `out/<id>/` (every `:` in the id becomes
 | `<Name>-CV.pdf` (from `cv.md`) | Your CV, reordered and reworded for this posting. No made-up claims: only facts from your CV and what you told `/profile`. At most two pages. |
 | `<Name>-Cover-Letter.pdf` (from `cover-letter.md`) | 250 to 400 words. Left out when the form has no place for one. |
 | `notes.md` | For you only: which requirements you meet, how the gaps were handled, and what to check before sending. |
-| `form.md` | Suggested answers to the application form, when there is one. Questions only you can answer are left empty. |
+| `form.md` | Suggested answers to the application form, when there is one. Every question gets an answer; one that rests on an assumption is marked `assumed`, so look at those first. |
 | `email.txt` | For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first), to send from your own mail. Without an address you apply on kariyer.net. |
 | `interview.md` | Written by `/interview`, for you only: your prep pack for this posting's interview. |
 | `followup.md` | Written by `/outcome silent` when an application has had no news for 14 days: a follow-up email for you to edit and send. |
@@ -154,7 +199,7 @@ This tool is meant for personal, low-volume use. Do not republish fetched postin
 
 ### Privacy
 
-Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to Claude through Claude Code. With `/inbox` and `/reply`, the mail threads their narrow searches return go to Claude too, through the Gmail connector; nothing from them is kept except the events you approve and the reply drafts in `out/`. The contact details in `config.json` go into the PDFs and follow-up drafts, and to Claude only when `/fill` types them into a form you approved; never to a subagent.
+Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to the AI you run is-bul with: Claude through Claude Code, or [the platform you picked](#other-ai-platforms). With `/inbox` and `/reply`, the mail threads their narrow searches return go to it too, through the Gmail connector; nothing from them is kept except the events you approve and the reply drafts in `out/`. The contact details in `config.json` go into the PDFs and follow-up drafts, and to the AI only when `/fill` or `/apply` types them into a form you approved; never to a subagent, `triage` or `agent`.
 
 ### For developers
 
@@ -164,7 +209,7 @@ npm test
 npm run typecheck
 ```
 
-Node runs the TypeScript directly; there is no build step. `node src/cli.ts` with no arguments lists the CLI commands. `CLAUDE.md` holds the rules Claude works by; `docs/architecture.md` covers the commands and layout, `docs/sources.md` each source's rules, `docs/models.md` the model choices, and `docs/evaluation.md` the scoring rubric.
+Node runs the TypeScript directly; there is no build step. `node src/cli.ts` with no arguments lists the CLI commands. `CLAUDE.md` holds the rules Claude works by, and `AGENTS.md` says how other agent apps follow them; `docs/architecture.md` covers the commands and layout, `docs/sources.md` each source's rules, `docs/models.md` the model choices, and `docs/evaluation.md` the scoring rubric.
 
 ### License
 
@@ -174,7 +219,7 @@ is-bul is free software: you can redistribute it and/or modify it under the term
 
 ## Türkçe
 
-is-bul, CV'ne uyan işleri Türkiye'de ya da Türkiye'den uzaktan bulur ve başvurularını hazırlar. İş panolarından ilanları toplar, CV'ne göre puanlar, başvuru formlarının linkini verir ve her başvuruyu genel CV'nle ya da o ilana özel bir CV ve ön yazıyla hazırlar. Kendi bilgisayarında, [Claude Code](https://claude.com/claude-code) içinde çalışır. Her adımda seçimi sen yaparsın, her başvuruyu sen gönderirsin.
+is-bul, CV'ne uyan işleri Türkiye'de ya da Türkiye'den uzaktan bulur ve başvurularını hazırlar. İş panolarından ilanları toplar, CV'ne göre puanlar, başvuru formlarının linkini verir ve her başvuruyu genel CV'nle ya da o ilana özel bir CV ve ön yazıyla hazırlar. Kendi bilgisayarında, [Claude Code](https://claude.com/claude-code) içinde ya da OpenAI, Google veya kendi makinendeki bir model gibi [başka bir yapay zekâ platformuyla](#diğer-yapay-zekâ-platformları) çalışır. Her adımda seçimi sen yaparsın, her başvuruyu sen gönderirsin.
 
 > **Kısa yol:** depoyu klonla, klasörü Claude Code'da aç ve is-bul'u kurup ayarlamasını iste.
 
@@ -194,7 +239,7 @@ Her adımdan önce cevabını bekler, hiçbir şeyi kendisi göndermez.
 Gerekenler:
 
 - [Node.js](https://nodejs.org) 24 ya da üstü. npm ile bir şey kurman gerekmez: is-bul'un çalışma zamanı bağımlılığı yok.
-- [Claude Code](https://claude.com/claude-code), bir Claude aboneliği ya da Anthropic API hesabıyla. En iyisi masaüstü uygulaması: yerleşik tarayıcısı başvuru formlarını okur ve doldurur.
+- [Claude Code](https://claude.com/claude-code), bir Claude aboneliği ya da Anthropic API hesabıyla. En iyisi masaüstü uygulaması: yerleşik tarayıcısı başvuru formlarını okur ve doldurur. Başka bir şey kullanmak için [Diğer yapay zekâ platformları](#diğer-yapay-zekâ-platformları) bölümüne bak.
 - CV'ni okumak için `pdftotext`. Git for Windows ile gelir; macOS ya da Linux'ta poppler kur (`brew install poppler`, `apt install poppler-utils`).
 - PDF'ler için: [pandoc](https://pandoc.org/installing.html) (`winget install JohnMacFarlane.Pandoc`, `brew install pandoc`, `apt install pandoc`) ve Chrome, Edge ya da Chromium. Bunlar yoksa yalnızca Markdown dosyalarını alırsın (aşağıdaki Sorun giderme'ye bak).
 
@@ -240,6 +285,51 @@ Claude Code içinde:
 
 `<ilan>`, is-bul tablolarının son sütunundaki id (örneğin `greenhouse:acme:1234`), bir link ya da yapıştırılmış ilan metni olabilir.
 
+### Diğer yapay zekâ platformları
+
+is-bul Claude Code için yapıldı, ölçümleri de orada. Başka bir şeyle kullanmanın iki yolu var.
+
+**Başka bir agent uygulamasında.** `is-bul` klasörünü o uygulamada aç. `AGENTS.md` dosyasını okur, komutları `.agents/skills/` içinde bulur:
+
+| Uygulama | Komut nasıl başlatılır |
+|---|---|
+| OpenAI Codex (CLI, IDE eklentisi ya da ChatGPT masaüstü uygulaması) | `$apply`. `fetch` gibi internet isteyen bir komuttan önce izin sorar: izin ver. |
+| Google Antigravity | `/apply` |
+| Gemini CLI, Copilot, Cursor ve diğerleri | Sohbette iste: "apply komutunu çalıştır". |
+
+Formların senin yerine doldurulması, agent'ların yan yana çalışması ve postanın aranması uygulamaya bağlıdır. Tarayıcı yoksa formu `sheet.md`'den kendin doldurursun.
+
+**API ile, agent uygulaması olmadan.** CLI'ın iki komutu modeli kendisi çağırır: `triage` bekleyen ilanları puanlar, `agent` ise `.claude/agents/` içindeki agent'lardan birini çalıştırır, örneğin `job-checker` ya da `cv-tailor`.
+
+```sh
+node src/cli.ts fetch
+node src/cli.ts triage --ai openai
+node src/cli.ts list --days 1 --min 60 --table
+```
+
+| `--ai` | API anahtarının duracağı ortam değişkeni |
+|---|---|
+| `openai` | `OPENAI_API_KEY` |
+| `google` | `GEMINI_API_KEY` |
+| `anthropic` | `ANTHROPIC_API_KEY` |
+| `openrouter` | `OPENROUTER_API_KEY` |
+| `ollama` (kendi bilgisayarındaki bir model) | Yok. Modeli `--model` ile söyle ve Ollama'nın bağlam uzunluğunu 32k token ya da üstüne ayarla: varsayılanı çoğu ekran kartında çok kısa. |
+
+Birini varsayılan yapmak, başka modeller seçmek ya da OpenAI uyumlu başka bir sunucu kullanmak için `config.json`'a `ai` ekle. `models`, agent'ların istediği her Claude modelinin yerine geçecek modeli söyler; `baseUrl` ve `keyEnv` (anahtarın kendisi değil, değişkenin adı) yalnızca is-bul'un tanımadığı bir sunucu için gerekir:
+
+```json
+"ai": {
+  "provider": "benim-sunucum",
+  "baseUrl": "https://ai.example.com/v1",
+  "keyEnv": "SUNUCU_ANAHTARI",
+  "models": { "haiku": "kucuk-model", "sonnet": "orta-model", "opus": "buyuk-model" }
+}
+```
+
+- **Yeterince iyi mi?** `node src/cli.ts triage --compare --ai <platform>`, daha önce ayrıntılı kontrol ettirdiğin ilanları puanlar, hiçbir şey kaydetmez ve modelin kontrolle ne sıklıkta aynı kararı verdiğini gösterir. Varsayılan modeller ve fiyatları `docs/models.md` içinde.
+- **Geceleri.** `fetch` ve `triage` sohbet istemez; zamanlanmış bir görev her gece ikisini çalıştırabilir, puanlanmış liste sabaha hazır olur.
+- **Verilerin.** Seçtiğin platform profilini, tercihlerini ve ilanları alır, bir CV uyarlarken CV'nin metnini de. Google, ücretsiz katmanda aldıklarını ürünlerini geliştirmek için kullanır, ücretli katmanda kullanmaz. Ollama'nın kendi bilgisayarında çalıştırdığı bir model dışarıya hiçbir şey göndermez; Ollama'nın bulut modelleri (adında `cloud` geçenler) gönderir.
+
 ### Ne elde edersin
 
 Başvurduğun her ilan için, gereken dosyalarla bir `out/<id>/` klasörü (id'deki her `:` `_` olur):
@@ -250,7 +340,7 @@ Başvurduğun her ilan için, gereken dosyalarla bir `out/<id>/` klasörü (id'd
 | `<Ad-Soyad>-CV.pdf` (`cv.md`'den) | Bu ilana göre yeniden sıralanmış ve yazılmış CV'n. Uydurma yok: yalnızca CV'ndeki bilgiler ve `/profile`'a söylediklerin. En fazla iki sayfa. |
 | `<Ad-Soyad>-Cover-Letter.pdf` (`cover-letter.md`'den) | 250 ile 400 kelime arası. Formda ön yazı yeri yoksa yazılmaz. |
 | `notes.md` | Yalnızca senin için: karşıladığın şartlar, eksiklerin nasıl ele alındığı ve göndermeden önce bakılacaklar. |
-| `form.md` | Varsa başvuru formu için önerilen cevaplar. Yalnızca senin cevaplayabileceğin sorular boş bırakılır. |
+| `form.md` | Varsa başvuru formu için önerilen cevaplar. Her soruya bir cevap yazılır; varsayıma dayananlar `assumed` diye işaretlidir, önce onlara bak. |
 | `email.txt` | kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) kendi e-postandan göndereceğin bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
 | `interview.md` | `/interview` yazar, yalnızca senin için: bu ilanın mülakatı için hazırlık dosyan. |
 | `followup.md` | Bir başvurudan 14 gündür haber gelmediğinde `/outcome silent` yazar: düzenleyip kendin göndereceğin bir hatırlatma e-postası. |
@@ -324,7 +414,7 @@ Bu araç kişisel, düşük hacimli kullanım içindir. Her kaynağın şartlar�
 
 ### Gizlilik
 
-CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca Claude Code aracılığıyla Claude'a gider. `/inbox` ve `/reply` ile, dar aramalarının döndürdüğü e-posta yazışmaları da Gmail bağlayıcısı üzerinden Claude'a gider; onayladığın olaylar ve `out/` içindeki cevap taslakları dışında bunlardan hiçbir şey saklanmaz. `config.json` içindeki iletişim bilgileri PDF'lere ve hatırlatma taslaklarına girer; Claude'a yalnızca `/fill` onayladığın bir forma yazarken gider, hiçbir alt agent'a gitmez.
+CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca is-bul'u birlikte çalıştırdığın yapay zekâya gider: Claude Code aracılığıyla Claude'a ya da [seçtiğin platforma](#diğer-yapay-zekâ-platformları). `/inbox` ve `/reply` ile, dar aramalarının döndürdüğü e-posta yazışmaları da Gmail bağlayıcısı üzerinden ona gider; onayladığın olaylar ve `out/` içindeki cevap taslakları dışında bunlardan hiçbir şey saklanmaz. `config.json` içindeki iletişim bilgileri PDF'lere ve hatırlatma taslaklarına girer; yapay zekâya yalnızca `/fill` ya da `/apply` onayladığın bir forma yazarken gider; hiçbir alt agent'a, `triage`'a ya da `agent`'a gitmez.
 
 ### Geliştirenler için
 
@@ -334,7 +424,7 @@ npm test
 npm run typecheck
 ```
 
-Node, TypeScript'i doğrudan çalıştırır; derleme adımı yok. `node src/cli.ts` argümansız çalışınca CLI komutlarını listeler. Claude'un uyduğu kurallar `CLAUDE.md`'de; komutlar ve yapı `docs/architecture.md`'de, her kaynağın kuralları `docs/sources.md`'de, model seçimleri `docs/models.md`'de, puanlama ölçütleri `docs/evaluation.md`'de.
+Node, TypeScript'i doğrudan çalıştırır; derleme adımı yok. `node src/cli.ts` argümansız çalışınca CLI komutlarını listeler. Claude'un uyduğu kurallar `CLAUDE.md`'de, diğer agent uygulamalarının bunlara nasıl uyacağı `AGENTS.md`'de; komutlar ve yapı `docs/architecture.md`'de, her kaynağın kuralları `docs/sources.md`'de, model seçimleri `docs/models.md`'de, puanlama ölçütleri `docs/evaluation.md`'de.
 
 ### Lisans
 
