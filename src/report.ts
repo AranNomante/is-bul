@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 /** Workflow order of `jobs.status`; the funnel, `status` and the CLI help follow it. */
@@ -25,6 +27,34 @@ export interface WeekRow {
   avgScore: number;
 }
 
+/** One application sent, as the reply table counts it. */
+export interface Sent {
+  source: string;
+  lane: string;
+  score: number | null;
+  /** The evaluation's `remote`: whether the posting hires someone in Turkey. */
+  remote: string;
+  /** Days between publishing and applying; null when either date is unknown. */
+  age: number | null;
+  cv: CvKind;
+  /** Kinds of the recorded events. */
+  events: string[];
+}
+
+export interface ReplyRow {
+  name: string;
+  sent: number;
+  positive: number;
+  rejected: number;
+}
+
+export interface Replies {
+  sent: number;
+  /** Applications with an answer of any kind: under MIN_ANSWERS the rows say nothing yet. */
+  answered: number;
+  groups: { name: string; rows: ReplyRow[] }[];
+}
+
 export interface ReportData {
   total: number;
   byStatus: Count[];
@@ -33,6 +63,7 @@ export interface ReportData {
   /** Ten buckets: 0-9, 10-19 ... 90-100. */
   histogram: number[];
   byWeek: WeekRow[];
+  replies: Replies;
 }
 
 /** Escapes text from the database for HTML text and attribute values. */
@@ -78,8 +109,71 @@ export function byWeek(rows: { evaluatedAt: string; score: number }[]): WeekRow[
     .map(([week, { n, sum }]) => ({ week, n, avgScore: Math.round((sum / n) * 10) / 10 }));
 }
 
+export type CvKind = 'general' | 'tailored' | 'unknown';
+
+/**
+ * Which CV an application's folder went out with. `cv.md` alone does not say: `use-general` copies the general CV there, and that
+ * one is rewritten later. cv-tailor writes `notes.md` with every tailored CV and never beside a general one. `generals` are the
+ * texts of the general CVs of today.
+ */
+export function cvKind(folder: string, generals: string[] = []): CvKind {
+  if (!existsSync(join(folder, 'cv.md'))) return 'unknown';
+  if (generals.includes(readFileSync(join(folder, 'cv.md'), 'utf8'))) return 'general';
+  return existsSync(join(folder, 'notes.md')) ? 'tailored' : 'general';
+}
+
+/** Answers needed before a difference between two rows of the reply table means anything. */
+export const MIN_ANSWERS = 10;
+const POSITIVE = ['reply', 'interview', 'offer'];
+
+const ageBand = (days: number | null): string => (days === null ? 'unknown' : days <= 3 ? '0-3 days' : days <= 14 ? '4-14 days' : '15 days or more');
+const scoreBand = (score: number | null): string => (score === null ? 'unknown' : score >= 80 ? '80 or more' : score >= 70 ? '70-79' : 'under 70');
+
+/** What came of the applications, by the things the owner can choose; an application counts once, a positive answer before a rejection. */
+export function replies(sent: Sent[]): Replies {
+  const outcome = (s: Sent) => (s.events.some((k) => POSITIVE.includes(k)) ? 'positive' : s.events.includes('rejection') ? 'rejected' : null);
+  const group = (name: string, key: (s: Sent) => string) => {
+    const rows = new Map<string, ReplyRow>();
+    for (const s of sent) {
+      const row = rows.get(key(s)) ?? { name: key(s), sent: 0, positive: 0, rejected: 0 };
+      row.sent++;
+      const o = outcome(s);
+      if (o) row[o]++;
+      rows.set(row.name, row);
+    }
+    return { name, rows: [...rows.values()].sort((a, b) => b.sent - a.sent || a.name.localeCompare(b.name)) };
+  };
+  return {
+    sent: sent.length,
+    answered: sent.filter(outcome).length,
+    groups: [
+      group('Posting age when sent', (s) => ageBand(s.age)),
+      group('Source', (s) => s.source),
+      group('CV', (s) => s.cv),
+      group('Hires in Turkey', (s) => s.remote),
+      group('Score', (s) => scoreBand(s.score)),
+      group('Lane', (s) => s.lane),
+    ],
+  };
+}
+
+/** The applications of the database; `cvOf` says which CV a posting went out with. */
+function sentApplications(db: DatabaseSync, cvOf: (id: string) => CvKind): Sent[] {
+  const rows = db
+    .prepare(`SELECT j.id, j.source, COALESCE(e.lane, j.lane_hint) AS lane, e.score, COALESCE(e.remote, 'unknown') AS remote,
+        CAST(julianday(j.applied_at) - julianday(j.posted_at) AS INTEGER) AS age,
+        (SELECT group_concat(v.kind) FROM events v WHERE v.job_id = j.id) AS events
+      FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE j.status IN ('applied', 'interview', 'offer', 'rejected')`)
+    .all() as unknown as (Omit<Sent, 'cv' | 'events'> & { id: string; events: string | null })[];
+  return rows.map(({ id, events, ...r }) => ({ ...r, cv: cvOf(id), events: events?.split(',') ?? [] }));
+}
+
+/** The one line that says whether the reply table can be read yet. */
+export const replyVerdict = (r: Replies): string =>
+  `${r.answered} of ${r.sent} applications answered${r.answered < MIN_ANSWERS ? `: too few to compare the rows (about ${MIN_ANSWERS} answers needed)` : ''}`;
+
 /** Reads the database, read-only (SELECTs only). */
-export function reportData(db: DatabaseSync): ReportData {
+export function reportData(db: DatabaseSync, cvOf: (id: string) => CvKind = () => 'unknown'): ReportData {
   const q = <T>(sql: string) => (db.prepare(sql).all() as unknown as T[]).map((r) => ({ ...r }));
   const byStatus = q<Count>('SELECT status AS name, COUNT(*) AS n FROM jobs GROUP BY status');
   const bySource = q<Count>('SELECT source AS name, COUNT(*) AS n FROM jobs GROUP BY source ORDER BY n DESC, source');
@@ -103,6 +197,7 @@ export function reportData(db: DatabaseSync): ReportData {
     byLane: [...byLane.values()].sort((a, b) => rank(a.lane) - rank(b.lane) || a.lane.localeCompare(b.lane)),
     histogram: histogram(evals.map((e) => e.score)),
     byWeek: byWeek(evals),
+    replies: replies(sentApplications(db, cvOf)),
   };
 }
 
@@ -115,6 +210,14 @@ const bars = (rows: Count[]): string => {
     )
     .join('')}</div>`;
 };
+
+function replyTable(r: Replies): string {
+  if (!r.sent) return '<p class="muted">No applications yet.</p>';
+  const rows = r.groups
+    .map((g) => `<tr><th colspan="5">${escapeHtml(g.name)}</th></tr>${g.rows.map((x) => `<tr><td>${escapeHtml(x.name)}</td><td>${x.sent}</td><td>${x.positive}</td><td>${x.rejected}</td><td>${x.sent - x.positive - x.rejected}</td></tr>`).join('')}`)
+    .join('');
+  return `<p>${escapeHtml(replyVerdict(r))}.</p><table><thead><tr><th></th><th>Sent</th><th>Reply or interview</th><th>Rejection</th><th>No answer yet</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
 
 /** Bars for evaluations per week with a line for the average score (0-100), as inline SVG, and a table with the exact numbers. */
 function weekChart(weeks: WeekRow[]): string {
@@ -169,6 +272,7 @@ export function renderDashboard(d: ReportData, generated: string): string {
 <h1>is-bul dashboard</h1>
 <p class="muted">Generated ${escapeHtml(generated)} from ${d.total} postings.</p>
 <h2>Funnel by status</h2>${bars(d.byStatus)}
+<h2>What came of the applications</h2>${replyTable(d.replies)}
 <h2>By source</h2>${bars(d.bySource)}
 <h2>By lane</h2>${
     d.byLane.length

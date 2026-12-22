@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { fillerContact, writeFiller } from '../src/filler.ts';
+// @ts-expect-error plain JavaScript, for the browser
+import { postingFor } from '../src/filler/match.js';
+import { findBrowser } from '../src/pdf.ts';
+
+const SRC = join(import.meta.dirname, '..', 'src', 'filler');
+const dir = mkdtempSync(join(tmpdir(), 'isbul-filler-'));
+after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+
+const contact = { name: 'Ada Lovelace', email: 'ada@acme.test', phone: '+90 555 000 00 00', linkedin: 'linkedin.com/in/ada', github: 'https://github.com/ada' };
+const browser = findBrowser();
+
+/** The page after `script` ran in it, as headless Chrome or Edge leaves it. */
+function run(name: string, script: string): string {
+  const page = join(dir, `${name}.html`);
+  writeFileSync(join(dir, 'submitted.html'), '<p>SUBMITTED</p>');
+  writeFileSync(page, `${readFileSync(join(import.meta.dirname, 'filler-form.html'), 'utf8')}<script src="${pathToFileURL(join(SRC, 'fill.js'))}"></script><script>${script}</script>`);
+  const args = ['--headless', '--disable-gpu', `--user-data-dir=${join(dir, `${name}-profile`)}`, '--virtual-time-budget=60000', '--dump-dom', pathToFileURL(page).href];
+  return execFileSync(browser as string, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+}
+
+test('the filler fills a form and never submits it', { skip: !browser && 'no Chrome or Edge' }, () => {
+  const input = {
+    contact: fillerContact(contact, 'Izmir'),
+    answers: [
+      ['Why do you want to work at Acme?', 'I build data tools.\n\nAcme does too.'],
+      ['Expected yearly salary in USD', '70,000 USD a year as a contractor.'],
+      ['Which level fits you best?', 'Senior'],
+      ['Are you authorized to work in Turkey?', 'Yes'],
+      ['Do you need visa sponsorship?', 'No, I work remotely from Turkey.'],
+      ['Which of these have you used?', 'SQL, Go'],
+      ['What is your notice period?', 'Two weeks'],
+      ['Describe yourself in ten characters', 'More than ten characters'],
+      ['How did you hear about us?', 'A job board'],
+      ['I agree to the privacy policy', 'Yes'],
+    ],
+    files: { cv: { name: 'Ada-Lovelace-CV.pdf', data: btoa('%PDF-1.4 cv') } },
+  };
+  const dom = run('fill', `isbulFill(${JSON.stringify(input)}).then(report)`);
+  const out = JSON.parse(dom.match(/<pre id="out">([\s\S]*?)<\/pre>/)?.[1]?.replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&') ?? 'null');
+  assert.ok(out, `no result: ${dom.slice(0, 500)}`);
+  assert.doesNotMatch(dom, /<p>SUBMITTED<\/p>/);
+  assert.deepEqual(out.events, [], 'no key press and no click on anything but an option');
+  assert.deepEqual(out.values, {
+    first_name: 'Ada',
+    last_name: 'Lovelace',
+    email: 'ada@acme.test',
+    phone: '+90 555 000 00 00',
+    linkedin: 'https://linkedin.com/in/ada',
+    referrer: '',
+    why: 'I build data tools.\n\nAcme does too.',
+    salary: '70000',
+    level: 'senior',
+    short: '',
+    kept: 'typed by the owner',
+    password: '',
+    birth: '',
+    trap: '',
+    location: 'Izmir, Türkiye',
+    authorized: 'yes',
+    tools: 'sql,go',
+    sponsorship: 'No',
+    consent: 'false',
+    autofill: '',
+    resume: 'Ada-Lovelace-CV.pdf',
+  });
+  assert.deepEqual(out.left, ['Describe yourself in ten characters *', 'Your birth date *'].sort());
+});
+
+test('the dummy page does submit when its button is clicked', { skip: !browser && 'no Chrome or Edge' }, () => {
+  assert.match(run('native', `document.querySelector('[type=submit]').click()`), /<p>SUBMITTED<\/p>/);
+  assert.match(run('scripted', `document.querySelector('#lever').click()`), /<p>SUBMITTED<\/p>/);
+});
+
+test('the filler has no code that could submit or press a key', () => {
+  const code = ['fill.js', 'background.js'].map((f) => readFileSync(join(SRC, f), 'utf8')).join('\n');
+  assert.doesNotMatch(code, /requestSubmit|\.submit\(|KeyboardEvent|keydown|keypress|keyup|execCommand|debugger|type=submit/);
+  // The three clicks: a radio button or checkbox of a group, a pressed-state button, and a list option (through `mouse`).
+  assert.deepEqual(code.match(/\S+\.click\(\)/g), ['els[i].click()', 'buttons[at].click()']);
+  assert.deepEqual(code.match(/mouse\(.*'click'\)/g), [`mouse(found[at], 'mousedown', 'mouseup', 'click')`]);
+  assert.deepEqual(JSON.parse(readFileSync(join(SRC, 'manifest.json'), 'utf8')).permissions, ['activeTab', 'scripting']);
+});
+
+test('postingFor finds a posting by its own page or its form, and nothing else', () => {
+  const postings = [
+    { id: 'a', urls: ['https://jobs.ashbyhq.com/acme/123/application'] },
+    { id: 'b', urls: ['https://boards.greenhouse.io/acme/jobs/45', 'https://acme.test/careers?gh_jid=45'] },
+    { id: 'c', urls: ['https://acme.test'] },
+  ];
+  const id = (url: string) => postingFor(url, postings)?.id;
+  assert.equal(id('https://jobs.ashbyhq.com/acme/123'), 'a');
+  assert.equal(id('https://jobs.ashbyhq.com/acme/123/application?utm_source=x'), 'a');
+  assert.equal(id('https://jobs.ashbyhq.com/acme/1234'), undefined);
+  assert.equal(id('https://job-boards.greenhouse.io/acme/jobs/45#app'), 'b');
+  assert.equal(id('https://www.acme.test/careers/?gh_jid=45&x=1'), 'b');
+  assert.equal(id('https://acme.test/careers?gh_jid=46'), undefined);
+  assert.equal(id('https://acme.test/login'), undefined);
+});
+
+test('writeFiller packs the postings that have a CV, with form.md as answers', () => {
+  const folder = join(dir, 'acme_1');
+  mkdirSync(folder);
+  mkdirSync(join(dir, 'acme_2'));
+  writeFileSync(join(folder, 'Ada-Lovelace-CV.pdf'), 'pdf');
+  writeFileSync(
+    join(folder, 'form.md'),
+    'Cover letter: not asked.\nForm: https://jobs.lever.co/acme/1/apply\n\n### LinkedIn (required)\n\nfrom config.json contact\n\n### Why us? (required, assumed)\n\nBecause.\n\nReally.\n\n### Open question (optional)\n\n\n\n### Privacy consent (required)\n\nYes\n\n## Check before sending\n\n- One line.\n',
+  );
+  const job = (n: number) => ({ id: `acme:${n}`, company: 'Acme', title: 'Engineer', url: `https://acme.test/jobs/${n}`, status: 'evaluated' });
+  const target = join(dir, 'filler');
+  const postings = writeFiller(target, [{ job: job(1), folder }, { job: job(2), folder: join(dir, 'acme_2') }], contact, 'Izmir');
+  assert.deepEqual(postings, [
+    {
+      id: 'acme:1',
+      name: 'Acme - Engineer',
+      urls: ['https://jobs.lever.co/acme/1/apply', 'https://acme.test/jobs/1'],
+      answers: [['LinkedIn', 'linkedin.com/in/ada'], ['Why us?', 'Because.\n\nReally.']],
+      files: { cv: { name: 'Ada-Lovelace-CV.pdf', path: 'files/acme_1/cv.pdf' }, letter: undefined },
+    },
+  ]);
+  for (const f of ['manifest.json', 'background.js', 'match.js', 'fill.js', 'data.json', 'files/acme_1/cv.pdf']) assert.ok(existsSync(join(target, f)), f);
+});

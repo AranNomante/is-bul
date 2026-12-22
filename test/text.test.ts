@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dedupeKey, excerpt, fixMojibake, htmlToText, mergeLocations, toIso } from '../src/text.ts';
+import { dedupeKey, excerpt, fixMojibake, hiringEmail, htmlToText, mergeLocations, toIso } from '../src/text.ts';
 
 test('htmlToText unescapes Greenhouse content and keeps list items', () => {
   const html = '&lt;p&gt;Tom &amp;amp; Jerry&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Node.js&lt;/li&gt;&lt;li&gt;PostgreSQL&lt;/li&gt;&lt;/ul&gt;';
@@ -81,4 +81,15 @@ test('excerpt keeps the opening, then later lines on requirements and location, 
 
 test('excerpt cuts an opening line longer than its room like a plain cut', () => {
   assert.equal(excerpt('x'.repeat(1000), 300), `${'x'.repeat(300)} [...]`);
+});
+
+test('hiringEmail finds the address a posting takes applications at, and no other one', () => {
+  assert.equal(hiringEmail('We build tools. Send your CV to jobs@acme.example. Privacy questions: privacy@acme.example.'), 'jobs@acme.example');
+  assert.equal(hiringEmail('Questions regarding the position? Contact the hiring manager: ada@acme.example'), 'ada@acme.example');
+  assert.equal(hiringEmail('Başvurunu ik@acme.example adresine gönder.'), 'ik@acme.example');
+  assert.equal(hiringEmail('Roles: https://acme.example/careers\nJobs@acme.example, with a few lines about you'), 'Jobs@acme.example');
+  assert.equal(hiringEmail('If you need an accommodation during the application process, email recruiting@acme.example.'), null);
+  assert.equal(hiringEmail('Beware of recruitment fraud. Report it to jobs@acme.example.'), null);
+  assert.equal(hiringEmail('Our demo user is test@acme.example.'), null);
+  assert.equal(hiringEmail('No address here.'), null);
 });

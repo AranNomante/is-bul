@@ -32,7 +32,7 @@ const FORM_PAGE: [RegExp, string][] = [
   [/^https:\/\/jobs\.ashbyhq\.com\/[^/]+\/[^/]+$/, '/application'],
   [/^https:\/\/www\.careers-page\.com\/[^/]+\/job\/[^/]+$/, '/apply'],
   [/^https:\/\/[^/]+\.breezy\.hr\/p\/[^/]+$/, '/apply'],
-  [/^https:\/\/[^/]+\.jobs\.personio\.com\/job\/\d+$/, '/apply'],
+  [/^https:\/\/[^/]+\.jobs\.personio\.(?:com|de)\/job\/\d+$/, '/apply'],
   [/^https:\/\/apply\.workable\.com\/[^/]+\/j\/[^/]+$/, '/apply/'],
   // Teamtailor, on its own host and on companies' domains.
   [/^https:\/\/[^/]+\/jobs\/\d+$/, '/applications/new'],

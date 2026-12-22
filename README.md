@@ -15,7 +15,7 @@ Type `/apply` in Claude Code. It walks you through one round:
 1. **Find.** It fetches new postings, drops those that cannot fit (too old, a blocked company, a place you cannot work from, and so on) and scores the rest against your CV from 0 to 100. You get a table of the best matches, each linked to its application page, with how many questions the form asks when that is known.
 2. **Pick.** You say which ones to apply to, and which of them deserve a detailed check of their requirements or a tailored CV first.
 3. **Prepare.** Most applications go out with your general CV and a sheet of ready answers (both from `/cv`), which takes seconds and no model. It reads every posting's form first, and where a form asks something of its own, an agent writes those answers. For a posting you want tailored, it writes a CV, a cover letter, notes for you and the form answers, as Markdown and PDF; a second agent reads them as the hiring manager would, and its edits are applied once.
-4. **Apply.** It opens each form in a browser tab and fills in your details, your CV and the answers. You check each one and send it yourself. A form that needs a work permit, residence or visa you do not have is left out on the way. Say which ones you sent, and it marks them as applied so they do not come back.
+4. **Apply.** It opens each form in your own browser. One click on [the is-bul extension](#filling-forms-in-your-own-browser) fills in your details, your CV and the answers. You check each one and send it yourself. A form that needs a work permit, residence or visa you do not have is left out on the way. Say which ones you sent, and it marks them as applied so they do not come back.
 
 It waits for your answer before every step and never sends anything itself.
 
@@ -24,7 +24,7 @@ It waits for your answer before every step and never sends anything itself.
 You need:
 
 - [Node.js](https://nodejs.org) 24 or newer. Nothing to install with npm: is-bul has no runtime dependencies.
-- [Claude Code](https://claude.com/claude-code), with a Claude subscription or an Anthropic API account. The desktop app is best: its built-in browser reads application forms and fills them in. To use something else, see [Other AI platforms](#other-ai-platforms).
+- [Claude Code](https://claude.com/claude-code), with a Claude subscription or an Anthropic API account. The desktop app is best: its built-in browser reads application forms. To use something else, see [Other AI platforms](#other-ai-platforms).
 - `pdftotext`, to read your CV. Git for Windows ships it; on macOS or Linux install poppler (`brew install poppler`, `apt install poppler-utils`).
 - For the PDFs: [pandoc](https://pandoc.org/installing.html) (`winget install JohnMacFarlane.Pandoc`, `brew install pandoc`, `apt install pandoc`) and Chrome, Edge or Chromium. Without them you get the Markdown files only (see Troubleshooting below).
 
@@ -60,7 +60,7 @@ In Claude Code:
 | `/check <posting>` | Requirement check of one posting. |
 | `/tailor <posting>` | CV, cover letter, notes and form answers for one posting. |
 | `/cv [answers] [focus] [tr]` | One general CV, tied to no posting, for LinkedIn and quick applications: `cv.md`, its PDF, `answers.md` (ready answers to the questions forms keep asking) and `notes.md` in `out/general/` (`out/general-backend/` for `/cv backend`; add `tr` for Turkish, in a folder ending in `-tr`), after one review as a recruiter for that kind of role would read it. No cover letter. `/cv answers` writes only the answers, for a general CV you already have. For a posting that matters, `/tailor` writes a better one. |
-| `/fill <id>` | Fills a prepared posting's application form in the desktop app's built-in browser and attaches the CV, after you approve the values. You check it and submit. |
+| `/fill <id>` | Opens a prepared posting's form in your own browser, where one click on [the is-bul extension](#filling-forms-in-your-own-browser) fills it and attaches the CV. You check it and submit. |
 | `/outcome <id>` | Records news about an application: a reply, rejection, interview, offer or a follow-up you sent, with a date and a note. `/outcome silent` lists applications with no news 14 days after applying and writes a follow-up draft into each one's `out/` folder, for you to edit and send. |
 | `/inbox` | Searches your Gmail (through the Gmail connector) for employers' answers to the applications you sent, one narrow search per application, and suggests replies, rejections, interviews and offers to record; records only what you approve and never sends, labels or deletes mail. |
 | `/reply <id>` | Drafts your answer to an employer's mail about one application, into `out/<id>/reply.md`. It first checks the mail for text hidden from you, lines aimed at an AI, misleading links and scam signs (fees, ID or bank details, chat-only interviews, unpaid real work), and stops to show you any. Then it asks you for the facts only you know. You send the reply yourself. |
@@ -82,7 +82,7 @@ is-bul is built for Claude Code and measured there. There are two ways to use it
 | Google Antigravity | `/apply` |
 | Gemini CLI, Copilot, Cursor and others | Ask in chat: "run the apply command". |
 
-Whether forms are filled for you, agents run side by side and mail is searched depends on the app. Without a browser you fill in the form yourself from `sheet.md`.
+Whether agents run side by side, forms are read for you and mail is searched depends on the app. The form-filling extension works with every app.
 
 **Through an API, with no agent app.** Two commands of the CLI call a model themselves: `triage` scores the waiting postings, and `agent` runs one of the agents in `.claude/agents/`, such as `job-checker` or `cv-tailor`.
 
@@ -126,14 +126,24 @@ For each posting you apply to, a folder `out/<id>/` (every `:` in the id becomes
 | `<Name>-Cover-Letter.pdf` (from `cover-letter.md`) | 250 to 400 words. Left out when the form has no place for one. |
 | `notes.md` | For you only: which requirements you meet, how the gaps were handled, and what to check before sending. |
 | `form.md` | Suggested answers to the application form, when there is one. Every question gets an answer; one that rests on an assumption is marked `assumed`, so look at those first. |
-| `email.txt` | For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first), to send from your own mail. Without an address you apply on kariyer.net. |
+| `email.txt` | When the posting itself gives applicants an address: a short email to it, to send from your own mail once you have submitted the form, if there is one. For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first). Without an address you apply on kariyer.net. |
 | `interview.md` | Written by `/interview`, for you only: your prep pack for this posting's interview. |
 | `followup.md` | Written by `/outcome silent` when an application has had no news for 14 days: a follow-up email for you to edit and send. |
 | `reply.md` | Written by `/reply`: your draft answer to an employer's mail, then notes for you (what the mail check found, what to fill in, where each fact comes from). |
 
 Changed the Markdown? Run `node src/cli.ts pdf <id>` to rebuild the PDFs.
 
-For an overview, `node src/cli.ts report` writes `out/dashboard.html`: one page that opens offline, with your postings by status, source and lane, a score histogram and evaluations per week.
+For an overview, `node src/cli.ts report` writes `out/dashboard.html`: one page that opens offline, with your postings by status, source and lane, a score histogram, evaluations per week, and what came of your applications by posting age, source, CV and score. Below 10 answers it says that the rows cannot be compared yet.
+
+### Filling forms in your own browser
+
+A small extension for Chrome, Edge or another Chromium browser such as Opera fills a prepared posting's form at one click. It never submits: you check the form and send it yourself.
+
+1. Run `node src/cli.ts filler`. It writes the extension to `out/filler/`.
+2. Once, in the browser your links open in: open `chrome://extensions` (`edge://extensions`, `opera://extensions`), turn on Developer mode, press "Load unpacked", choose `out/filler`, and pin "is-bul form filler" to the toolbar.
+3. For each round: `node src/cli.ts filler <id> <id>` opens those forms in your default browser. Click the extension's button on each one, and again after a "Next" page.
+
+It fills only empty fields. The number on its button is how many required fields are left to you, each with an orange outline; `ok` means none, `?` that the page belongs to no prepared posting, `0` that it found no field to fill. Consents, demographic questions, dates of birth, ID numbers, passwords and captchas are always yours. It can read a page only when you click its button there.
 
 ### Scores, verdicts and statuses
 
@@ -199,7 +209,7 @@ This tool is meant for personal, low-volume use. Do not republish fetched postin
 
 ### Privacy
 
-Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to the AI you run is-bul with: Claude through Claude Code, or [the platform you picked](#other-ai-platforms). With `/inbox` and `/reply`, the mail threads their narrow searches return go to it too, through the Gmail connector; nothing from them is kept except the events you approve and the reply drafts in `out/`. The contact details in `config.json` go into the PDFs and follow-up drafts, and to the AI only when `/fill` or `/apply` types them into a form you approved; never to a subagent, `triage` or `agent`.
+Your CV, profile, preferences, database and generated files stay on your machine: `profile/`, `data/`, `out/`, `config.json` and `tercihler.md` are gitignored. The postings and your profile go only to the AI you run is-bul with: Claude through Claude Code, or [the platform you picked](#other-ai-platforms). With `/inbox` and `/reply`, the mail threads their narrow searches return go to it too, through the Gmail connector; nothing from them is kept except the events you approve and the reply drafts in `out/`. The contact details in `config.json` go into the PDFs, the follow-up drafts and the form filler's folder, which only your browser reads, and to the AI only when it writes one you gave it into `config.json`; never to a subagent, `triage` or `agent`.
 
 ### For developers
 
@@ -230,7 +240,7 @@ Claude Code'da `/apply` yaz. Seni bir turdan geçirir:
 1. **Bul.** Yeni ilanları çeker, uymayacak olanları eler (çok eski, engellenmiş bir şirket, çalışamayacağın bir yer gibi) ve kalanları CV'ne göre 0 ile 100 arasında puanlar. En iyi eşleşmeleri bir tabloda görürsün; her biri başvuru sayfasına bağlıdır ve biliniyorsa formun kaç soru sorduğu yazar.
 2. **Seç.** Hangilerine başvuracağını, hangileri için önce şartların ayrıntılı kontrolünü ya da özel bir CV istediğini söylersin.
 3. **Hazırla.** Başvuruların çoğu genel CV'n ve hazır cevaplar sayfasıyla gider (ikisi de `/cv`'den); bu saniyeler sürer ve model kullanmaz. Önce her ilanın formunu okur; form kendine özgü bir şey soruyorsa o cevapları bir agent yazar. Özel CV istediğin ilan için bir CV, bir ön yazı, sana notlar ve form cevapları yazar (Markdown ve PDF); ikinci bir agent bunları işe alım yöneticisi gözüyle okur, önerdiği düzeltmeler bir kez uygulanır.
-4. **Başvur.** Her formu bir tarayıcı sekmesinde açar; bilgilerini, CV'ni ve cevapları doldurur. Kontrol edip başvuruyu kendin gönderirsin. Sende olmayan bir çalışma izni, oturum ya da vize isteyen formlar bu arada elenir. Hangilerini gönderdiğini söyle; onları "başvuruldu" diye işaretler, bir daha karşına çıkmazlar.
+4. **Başvur.** Her formu kendi tarayıcında açar. [is-bul eklentisine](#formları-kendi-tarayıcında-doldurmak) bir tık bilgilerini, CV'ni ve cevapları doldurur. Kontrol edip başvuruyu kendin gönderirsin. Sende olmayan bir çalışma izni, oturum ya da vize isteyen formlar bu arada elenir. Hangilerini gönderdiğini söyle; onları "başvuruldu" diye işaretler, bir daha karşına çıkmazlar.
 
 Her adımdan önce cevabını bekler, hiçbir şeyi kendisi göndermez.
 
@@ -239,7 +249,7 @@ Her adımdan önce cevabını bekler, hiçbir şeyi kendisi göndermez.
 Gerekenler:
 
 - [Node.js](https://nodejs.org) 24 ya da üstü. npm ile bir şey kurman gerekmez: is-bul'un çalışma zamanı bağımlılığı yok.
-- [Claude Code](https://claude.com/claude-code), bir Claude aboneliği ya da Anthropic API hesabıyla. En iyisi masaüstü uygulaması: yerleşik tarayıcısı başvuru formlarını okur ve doldurur. Başka bir şey kullanmak için [Diğer yapay zekâ platformları](#diğer-yapay-zekâ-platformları) bölümüne bak.
+- [Claude Code](https://claude.com/claude-code), bir Claude aboneliği ya da Anthropic API hesabıyla. En iyisi masaüstü uygulaması: yerleşik tarayıcısı başvuru formlarını okur. Başka bir şey kullanmak için [Diğer yapay zekâ platformları](#diğer-yapay-zekâ-platformları) bölümüne bak.
 - CV'ni okumak için `pdftotext`. Git for Windows ile gelir; macOS ya da Linux'ta poppler kur (`brew install poppler`, `apt install poppler-utils`).
 - PDF'ler için: [pandoc](https://pandoc.org/installing.html) (`winget install JohnMacFarlane.Pandoc`, `brew install pandoc`, `apt install pandoc`) ve Chrome, Edge ya da Chromium. Bunlar yoksa yalnızca Markdown dosyalarını alırsın (aşağıdaki Sorun giderme'ye bak).
 
@@ -275,7 +285,7 @@ Claude Code içinde:
 | `/check <ilan>` | Tek bir ilanın şart kontrolü. |
 | `/tailor <ilan>` | Tek bir ilan için CV, ön yazı, notlar ve form cevapları. |
 | `/cv [answers] [odak] [tr]` | Hiçbir ilana bağlı olmayan, LinkedIn ve hızlı başvurular için tek bir genel CV: `out/general/` içinde `cv.md`, PDF'i, `answers.md` (formların sürekli sorduğu sorulara hazır cevaplar) ve `notes.md` (`/cv backend` için `out/general-backend/`; Türkçe için `tr` ekle, klasör `-tr` ile biter); o tür bir rol için işe alımcının gözüyle bir kez gözden geçirilir. Ön yazı yok. `/cv answers`, elindeki genel CV için yalnızca cevapları yazar. Önemli bir ilan için `/tailor` daha iyisini yazar. |
-| `/fill <id>` | Hazırlanmış bir ilanın başvuru formunu, değerleri onayladıktan sonra masaüstü uygulamasının yerleşik tarayıcısında doldurur ve CV'yi ekler. Kontrol etmek ve göndermek sana kalır. |
+| `/fill <id>` | Hazırlanmış bir ilanın formunu kendi tarayıcında açar; [is-bul eklentisine](#formları-kendi-tarayıcında-doldurmak) bir tık formu doldurur ve CV'yi ekler. Kontrol etmek ve göndermek sana kalır. |
 | `/outcome <id>` | Bir başvurudan gelen haberi tarih ve notla kaydeder: cevap, ret, mülakat, teklif ya da gönderdiğin bir hatırlatma. `/outcome silent`, başvurudan 14 gün sonra hâlâ haber gelmeyenleri listeler ve her birinin `out/` klasörüne, düzenleyip kendin göndermen için bir hatırlatma taslağı yazar. |
 | `/inbox` | Gönderdiğin başvurulara işverenlerden gelen cevapları Gmail'inde (Gmail bağlayıcısıyla) arar, her başvuru için tek bir dar aramayla; kaydedilecek cevap, ret, mülakat ve teklifleri önerir, yalnızca onayladıklarını kaydeder, hiçbir postayı göndermez, etiketlemez ya da silmez. |
 | `/reply <id>` | Bir başvuru hakkında işverenden gelen e-postaya cevabını `out/<id>/reply.md` dosyasına taslak olarak yazar. Önce e-postada senden gizlenmiş metin, bir yapay zekâya yönelik satırlar, yanıltıcı linkler ve dolandırıcılık işaretleri (ücret, kimlik ya da banka bilgisi, yalnızca sohbetle mülakat, ücretsiz gerçek iş) arar; bulursa durup sana gösterir. Sonra yalnızca senin bildiğin bilgileri sorar. Cevabı kendin gönderirsin. |
@@ -297,7 +307,7 @@ is-bul Claude Code için yapıldı, ölçümleri de orada. Başka bir şeyle kul
 | Google Antigravity | `/apply` |
 | Gemini CLI, Copilot, Cursor ve diğerleri | Sohbette iste: "apply komutunu çalıştır". |
 
-Formların senin yerine doldurulması, agent'ların yan yana çalışması ve postanın aranması uygulamaya bağlıdır. Tarayıcı yoksa formu `sheet.md`'den kendin doldurursun.
+Agent'ların yan yana çalışması, formların senin yerine okunması ve postanın aranması uygulamaya bağlıdır. Formları dolduran eklenti her uygulamayla çalışır.
 
 **API ile, agent uygulaması olmadan.** CLI'ın iki komutu modeli kendisi çağırır: `triage` bekleyen ilanları puanlar, `agent` ise `.claude/agents/` içindeki agent'lardan birini çalıştırır, örneğin `job-checker` ya da `cv-tailor`.
 
@@ -341,14 +351,24 @@ Başvurduğun her ilan için, gereken dosyalarla bir `out/<id>/` klasörü (id'd
 | `<Ad-Soyad>-Cover-Letter.pdf` (`cover-letter.md`'den) | 250 ile 400 kelime arası. Formda ön yazı yeri yoksa yazılmaz. |
 | `notes.md` | Yalnızca senin için: karşıladığın şartlar, eksiklerin nasıl ele alındığı ve göndermeden önce bakılacaklar. |
 | `form.md` | Varsa başvuru formu için önerilen cevaplar. Her soruya bir cevap yazılır; varsayıma dayananlar `assumed` diye işaretlidir, önce onlara bak. |
-| `email.txt` | kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) kendi e-postandan göndereceğin bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
+| `email.txt` | İlan adaylara kendisi bir adres veriyorsa: o adrese, varsa formu gönderdikten sonra kendi e-postandan göndereceğin kısa bir e-posta. kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
 | `interview.md` | `/interview` yazar, yalnızca senin için: bu ilanın mülakatı için hazırlık dosyan. |
 | `followup.md` | Bir başvurudan 14 gündür haber gelmediğinde `/outcome silent` yazar: düzenleyip kendin göndereceğin bir hatırlatma e-postası. |
 | `reply.md` | `/reply` yazar: işverenin e-postasına cevap taslağın, ardından sana notlar (e-posta kontrolünün bulduğu, doldurman gerekenler, her bilginin kaynağı). |
 
 Markdown'ı değiştirdin mi? PDF'leri yeniden üretmek için `node src/cli.ts pdf <id>` çalıştır.
 
-Genel bir bakış için `node src/cli.ts report`, `out/dashboard.html` dosyasını yazar: internetsiz açılan tek bir sayfada ilanların duruma, kaynağa ve hatta göre, puan dağılımı ve haftalık değerlendirmeler.
+Genel bir bakış için `node src/cli.ts report`, `out/dashboard.html` dosyasını yazar: internetsiz açılan tek bir sayfada ilanların duruma, kaynağa ve hatta göre, puan dağılımı, haftalık değerlendirmeler ve başvurularının ilanın yaşına, kaynağına, CV'ye ve puana göre sonucu. 10 cevaptan azında satırların henüz karşılaştırılamayacağını söyler.
+
+### Formları kendi tarayıcında doldurmak
+
+Chrome, Edge ya da Opera gibi Chromium tabanlı bir tarayıcı için küçük bir eklenti, hazırlanmış bir ilanın formunu tek tıkla doldurur. Hiçbir zaman göndermez: formu kontrol edip kendin gönderirsin.
+
+1. `node src/cli.ts filler` çalıştır. Eklentiyi `out/filler/` klasörüne yazar.
+2. Bir kez, linklerinin açıldığı tarayıcıda: `chrome://extensions` (`edge://extensions`, `opera://extensions`) sayfasını aç, Geliştirici modunu aç, "Paketlenmemiş öğe yükle"ye bas, `out/filler` klasörünü seç ve "is-bul form filler" eklentisini araç çubuğuna sabitle.
+3. Her turda: `node src/cli.ts filler <id> <id>` bu formları varsayılan tarayıcında açar. Her birinde eklentinin düğmesine tıkla; "Next" ile açılan yeni sayfada bir daha tıkla.
+
+Yalnızca boş alanları doldurur. Düğmesindeki sayı, sana kalan zorunlu alanların sayısıdır; bu alanların çevresi turuncu olur. `ok` hiç kalmadığını, `?` sayfanın hazırlanmış bir ilana ait olmadığını, `0` dolduracak alan bulamadığını gösterir. Onay kutuları, demografik sorular, doğum tarihi, kimlik numarası, şifre ve captcha her zaman sana kalır. Bir sayfayı yalnızca orada düğmesine tıkladığında okuyabilir.
 
 ### Puan, karar ve durum
 
@@ -414,7 +434,7 @@ Bu araç kişisel, düşük hacimli kullanım içindir. Her kaynağın şartlar�
 
 ### Gizlilik
 
-CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca is-bul'u birlikte çalıştırdığın yapay zekâya gider: Claude Code aracılığıyla Claude'a ya da [seçtiğin platforma](#diğer-yapay-zekâ-platformları). `/inbox` ve `/reply` ile, dar aramalarının döndürdüğü e-posta yazışmaları da Gmail bağlayıcısı üzerinden ona gider; onayladığın olaylar ve `out/` içindeki cevap taslakları dışında bunlardan hiçbir şey saklanmaz. `config.json` içindeki iletişim bilgileri PDF'lere ve hatırlatma taslaklarına girer; yapay zekâya yalnızca `/fill` ya da `/apply` onayladığın bir forma yazarken gider; hiçbir alt agent'a, `triage`'a ya da `agent`'a gitmez.
+CV'n, profilin, tercihlerin, veritabanın ve üretilen dosyalar senin bilgisayarında kalır: `profile/`, `data/`, `out/`, `config.json` ve `tercihler.md` git dışında tutulur. İlanlar ve profilin yalnızca is-bul'u birlikte çalıştırdığın yapay zekâya gider: Claude Code aracılığıyla Claude'a ya da [seçtiğin platforma](#diğer-yapay-zekâ-platformları). `/inbox` ve `/reply` ile, dar aramalarının döndürdüğü e-posta yazışmaları da Gmail bağlayıcısı üzerinden ona gider; onayladığın olaylar ve `out/` içindeki cevap taslakları dışında bunlardan hiçbir şey saklanmaz. `config.json` içindeki iletişim bilgileri PDF'lere, hatırlatma taslaklarına ve yalnızca tarayıcının okuduğu form doldurucu klasörüne girer; yapay zekâya yalnızca verdiğin bir bilgiyi `config.json`'a yazarken gider; hiçbir alt agent'a, `triage`'a ya da `agent`'a gitmez.
 
 ### Geliştirenler için
 

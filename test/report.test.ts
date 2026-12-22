@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { openDb } from '../src/db.ts';
-import { byWeek, escapeHtml, histogram, orderStatuses, renderDashboard, reportData, STATUSES, weekStart } from '../src/report.ts';
+import { byWeek, cvKind, escapeHtml, histogram, orderStatuses, renderDashboard, replies, replyVerdict, reportData, STATUSES, weekStart } from '../src/report.ts';
 
 test('escapeHtml escapes markup characters and nothing else', () => {
   assert.equal(escapeHtml(`<script>alert("x")</script> & 'y'`), '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;');
@@ -56,10 +59,11 @@ test('renderDashboard shows every section and escapes text from the database', (
       byLane: [{ lane: 'core', postings: 7, apply: 1, maybe: 2, skip: 0 }],
       histogram: [0, 0, 0, 0, 1, 0, 0, 2, 0, 0],
       byWeek: [{ week: '2026-12-07', n: 3, avgScore: 70.5 }],
+      replies: { sent: 2, answered: 1, groups: [{ name: 'Source', rows: [{ name: '<script>x</script>', sent: 2, positive: 1, rejected: 0 }] }] },
     },
     '2026-12-09',
   );
-  for (const heading of ['Funnel by status', 'By source', 'By lane', 'Score histogram', 'Scores over time']) assert.match(html, new RegExp(heading));
+  for (const heading of ['Funnel by status', 'What came of the applications', 'By source', 'By lane', 'Score histogram', 'Scores over time']) assert.match(html, new RegExp(heading));
   assert.match(html, /Generated 2026-12-09 from 7 postings/);
   assert.match(html, /<svg /);
   assert.ok(!html.includes('<script'), 'no script element, escaped or not');
@@ -68,7 +72,7 @@ test('renderDashboard shows every section and escapes text from the database', (
 });
 
 test('renderDashboard copes with an empty database', () => {
-  const html = renderDashboard({ total: 0, byStatus: [], bySource: [], byLane: [], histogram: histogram([]), byWeek: [] }, '2026-12-09');
+  const html = renderDashboard({ total: 0, byStatus: [], bySource: [], byLane: [], histogram: histogram([]), byWeek: [], replies: replies([]) }, '2026-12-09');
   assert.match(html, /from 0 postings/);
   assert.match(html, /No evaluations yet/);
 });
@@ -100,4 +104,57 @@ test('reportData reads statuses, sources, lanes, scores and weeks from a databas
   assert.deepEqual(data.byWeek.map((w) => w.week), ['2026-11-30', '2026-12-07']);
   assert.ok(!renderDashboard(data, '2026-12-09').includes('Engineer'), 'posting titles are not on the page');
   assert.deepEqual(db.prepare('SELECT COUNT(*) AS n FROM jobs').get(), before);
+});
+
+test('cvKind tells a copy of the general CV, today\'s or an older one, from a tailored CV', () => {
+  const root = mkdtempSync(join(tmpdir(), 'isbul-cv-'));
+  const folder = (name: string, files: Record<string, string>) => {
+    mkdirSync(join(root, name));
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(root, name, f), text);
+    return join(root, name);
+  };
+  try {
+    assert.equal(cvKind(folder('today', { 'cv.md': 'general' }), ['general']), 'general');
+    assert.equal(cvKind(folder('older', { 'cv.md': 'last month', 'answers.md': '' }), ['general']), 'general');
+    assert.equal(cvKind(folder('tailored', { 'cv.md': 'for Acme', 'notes.md': '' }), ['general']), 'tailored');
+    assert.equal(cvKind(folder('empty', {}), ['general']), 'unknown');
+    assert.equal(cvKind(join(root, 'none')), 'unknown');
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test('replies counts each application once per group, a positive answer before a rejection', () => {
+  const sent = { source: 'hn', lane: 'core', score: 80, remote: 'eligible', age: 1, cv: 'general' as const, events: [] as string[] };
+  const r = replies([
+    { ...sent, events: ['reply', 'rejection'] },
+    { ...sent, age: 3, events: ['followup_sent'] },
+    { ...sent, source: 'ashby', age: 15, score: 79, events: ['rejection'] },
+    { ...sent, source: 'ashby', age: null, score: null },
+  ]);
+  assert.equal(r.sent, 4);
+  assert.equal(r.answered, 2);
+  const rows = (name: string) => r.groups.find((g) => g.name === name)?.rows;
+  assert.deepEqual(rows('Source'), [
+    { name: 'ashby', sent: 2, positive: 0, rejected: 1 },
+    { name: 'hn', sent: 2, positive: 1, rejected: 0 },
+  ]);
+  assert.deepEqual(rows('Posting age when sent')?.map((x) => [x.name, x.sent]), [['0-3 days', 2], ['15 days or more', 1], ['unknown', 1]]);
+  assert.match(replyVerdict(r), /2 of 4 applications answered: too few/);
+  assert.equal(replyVerdict({ ...r, sent: 40, answered: 10 }), '10 of 40 applications answered');
+});
+
+test('reportData reads the applications with their events, age and CV', () => {
+  const db = openDb(':memory:');
+  const job = db.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, status, first_seen, last_seen, posted_at, applied_at)
+    VALUES (?, 'hn', 'Acme', 'Backend', 'Remote', 'https://acme.example', '', ?, 'core', 0, ?, '2026-12-01', '2026-12-01', ?, ?)`);
+  job.run('a', 'a', 'applied', '2026-12-01T08:00:00Z', '2026-12-03T20:00:00Z');
+  job.run('b', 'b', 'rejected', '2026-12-01T08:00:00Z', null);
+  job.run('c', 'c', 'skipped', null, null);
+  db.prepare("INSERT INTO events (job_id, kind, date, created_at) VALUES ('b', 'rejection', '2026-12-05', '')").run();
+  const { replies: r } = reportData(db, (id) => (id === 'a' ? 'tailored' : 'general'));
+  assert.equal(r.sent, 2);
+  assert.equal(r.answered, 1);
+  assert.deepEqual(r.groups.find((g) => g.name === 'Posting age when sent')?.rows.map((x) => x.name), ['0-3 days', 'unknown']);
+  assert.deepEqual(r.groups.find((g) => g.name === 'CV')?.rows.map((x) => [x.name, x.rejected]), [['general', 1], ['tailored', 0]]);
 });

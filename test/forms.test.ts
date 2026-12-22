@@ -30,6 +30,7 @@ test("formPage gives the form's own page where the board has one, and the postin
   assert.equal(formPage('https://www.careers-page.com/acme/job/AB12'), 'https://www.careers-page.com/acme/job/AB12/apply');
   assert.equal(formPage('https://acme.breezy.hr/p/ab12'), 'https://acme.breezy.hr/p/ab12/apply');
   assert.equal(formPage('https://acme.jobs.personio.com/job/12'), 'https://acme.jobs.personio.com/job/12/apply');
+  assert.equal(formPage('https://acme.jobs.personio.de/job/12?language=en'), 'https://acme.jobs.personio.de/job/12/apply');
   assert.equal(formPage('https://apply.workable.com/acme/j/AB12/'), 'https://apply.workable.com/acme/j/AB12/apply/');
   assert.equal(formPage('https://careers.acme.example/jobs/123'), 'https://careers.acme.example/jobs/123/applications/new');
   for (const same of ['https://acme.bamboohr.com/careers/12', 'https://app.dover.com/apply/acme/1', 'https://acme.example/job/x/123/']) assert.equal(formPage(same), same);

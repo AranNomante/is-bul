@@ -21,8 +21,16 @@ export interface ListRow {
   age_days: number;
 }
 
-/** Most hiring happens in a posting's first weeks: older postings are marked in the table. */
-export const OLD_DAYS = 30;
+/**
+ * Of 6,600 hires, half had applied within a week of publishing and three quarters within three (StartWire, reported by ERE in 2017):
+ * the table marks postings past that, and the new ones.
+ */
+export const OLD_DAYS = 21;
+export const NEW_DAYS = 3;
+
+/** SQL for triage order: a new posting counts like two keywords in the title, one of its first week like one (`relevance` gives 3 each). */
+export const FRESH_POINTS = `CASE WHEN julianday('now') - julianday(coalesce(j.posted_at, j.first_seen)) <= ${NEW_DAYS} THEN 6
+  WHEN julianday('now') - julianday(coalesce(j.posted_at, j.first_seen)) <= 7 THEN 3 ELSE 0 END`;
 
 /**
  * `list`'s SQL order. `newest` (the default): newest posting first, the higher score first among equal ages. `score`: the
@@ -54,7 +62,7 @@ export function formLabel(r: Pick<ListRow, 'source' | 'direct' | 'apply_question
 export function listTable(rows: ListRow[]): string {
   const lines = ['| # | Score | Verdict | Posting | Form | Remote | Age | Summary | Id |', '|---|---|---|---|---|---|---|---|---|'];
   rows.forEach((r, i) => {
-    const age = `${r.age_days}d${r.age_days > OLD_DAYS ? ' (old)' : ''}`;
+    const age = `${r.age_days}d${r.age_days > OLD_DAYS ? ' (old)' : r.age_days <= NEW_DAYS ? ' (new)' : ''}`;
     const name = cell(`${r.company} - ${r.title}`).replace(/[[\]]/g, '\\$&');
     const url = r.url.replace(/[()|\s]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
     lines.push(`| ${i + 1} | ${r.score} | ${r.verdict} | [${name}](${url}) | ${formLabel(r)} | ${r.remote} | ${age} | ${cell(shortSummary(r.summary))} | ${r.id} |`);

@@ -136,3 +136,20 @@ export function toIso(s: string | null | undefined): string | null {
   const d = new Date(hasZone ? s : `${s}Z`);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
+
+const ANY_EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+// Addresses a posting prints for something else: accommodation requests, privacy, fraud reports, agencies.
+const NOT_HIRING = /accommodat|accessib|adjustment|disabilit|privacy|gdpr|kvkk|data[ .-]?protection|protección|compliance|fraud|scam|phishing|agenc(?:y|ies)|benefits|(?:^|\s)(?:legal|support|security|no-?reply)@/i;
+// What a posting says around the address it takes applications or questions about the role at.
+const HIRING = /\b(?:apply|application|resume|cv|hiring|recruit\w*|position|role|get in touch|reach out|contact|email|e-mail|send|talk|jobs?|careers?)\b|başvur|özgeçmiş|(?:^|[\s:(])(?:ik|kariyer|jobs?|careers?|hr|hiring|talent|recruiting|apply)@/i;
+
+/** The address the posting itself gives for applications or questions about the role, or null. */
+export function hiringEmail(text: string): string | null {
+  for (const m of text.matchAll(ANY_EMAIL)) {
+    const before = text.slice(Math.max(0, m.index - 160), m.index);
+    // Only the address's own sentence and the one before it: a footer's privacy notice may follow.
+    const near = `${before.split(/(?<=[.!?\n])\s+/).slice(-2).join(' ')}${m[0]}`;
+    if (HIRING.test(near) && !NOT_HIRING.test(near)) return m[0];
+  }
+  return null;
+}

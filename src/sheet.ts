@@ -116,6 +116,15 @@ function answerParts(form: string): string[] {
   });
 }
 
+/** form.md for the form filler: the form's own page, and each question with its paste-ready answer; one without an answer is left out. */
+export function formAnswers(form: string, contact: Contact): { url?: string; answers: [string, string][] } {
+  const answers = answerParts(pasteReady(form, contact)).map((part): [string, string] => {
+    const [heading, ...rest] = part.split('\n') as [string, ...string[]];
+    return [heading.replace(/^### /, '').replace(/\s*\((?:required|optional|assumed)\b[^)]*\)\s*$/i, ''), rest.join('\n').trim()];
+  });
+  return { url: form.match(FORM_URL)?.[1], answers: answers.filter(([, answer]) => answer) };
+}
+
 const short = (q: string): string => (q.length > 80 ? `${q.slice(0, 77)}...` : q);
 const title = (part: string): string => short((part.match(/^### (.+)/)?.[1] ?? '').trim());
 
