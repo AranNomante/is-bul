@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { agentTarget, type AiTarget, type Posting, runAgent, scoreBatch } from './ai.ts';
 import { openDb, ROOT, twinLookup } from './db.ts';
@@ -100,9 +100,10 @@ const USAGE = `is-bul (run from the repository root)
       One offline HTML page from the database, read-only: funnel by status, what came of the applications (by posting age when
       sent, source, general or tailored CV, eligibility, score and lane), postings by source and lane, score histogram,
       evaluations and average score per week. Written to out/dashboard.html, or --out; prints the path.
-  node src/cli.ts upskill [--min-score 45] [--limit 30]
+  node src/cli.ts upskill [--min-score 45] [--limit 30] [--partial] [--out <file>]
       Requirements marked missing in saved evaluations, read-only: postings at or above --min-score (good fit) where each
       is missing, how many of those require it, and all postings where it is missing; most good-fit postings first.
+      --partial counts the ones marked partly met instead, which /cv reads: what the CV may show too weakly.
   node src/cli.ts form <id> [<id>...] [--out <file>] [--url <form url>]
       The application form's questions as JSON: Greenhouse from its Job Board API, Lever from the posting's apply page,
       Recruitee from its careers API; with --out it prints the ones that need an answer written. --url names the form a
@@ -118,7 +119,7 @@ const USAGE = `is-bul (run from the repository root)
       The CV PDF named on profile/profile.md's "Source CV:" line, as text (pdftotext -layout), for cv-tailor.
   node src/cli.ts pdf <id|folder> [<id|folder>...] [--sheet]
       cv.md and cover-letter.md of out/<id>/ (or the folder) to <Name>-CV.pdf and <Name>-Cover-Letter.pdf,
-      contact details filled from config.json, leftover brackets and TODOs and a CV over two pages flagged;
+      contact details filled from config.json, leftover brackets and TODOs and a CV over two pages (a general one: three) flagged;
       email.md, if there, to email.txt with the same contact details; prints where to apply and what to send.
       Needs pandoc and Chrome or Edge; with pdftotext it also reads the CV PDF back and reports what an ATS would lose.
       --sheet then runs sheet --save on them, in the same call, and prints here only what needs fixing.
@@ -174,6 +175,7 @@ const { values: opts, positionals: args } = parseArgs({
     ai: { type: 'string' },
     model: { type: 'string' },
     compare: { type: 'boolean' },
+    partial: { type: 'boolean' },
   },
 });
 for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
@@ -938,14 +940,19 @@ function report(): void {
 function upskill(): void {
   const minScore = int(opts['min-score'], GOOD_FIT_SCORE);
   const rows = evalRows(db);
-  const gaps = rankGaps(rows, minScore);
+  const status = opts.partial ? 'partial' : 'missing';
+  const gaps = rankGaps(rows, minScore, status);
   const good = rows.filter((r) => r.score >= minScore).length;
-  console.log(`${rows.length} evaluation(s), ${good} good fit (score >= ${minScore}), ${gaps.length} distinct missing requirement(s).`);
-  if (!gaps.length) return;
-  console.log('good critical total  requirement');
+  const lines = [`${rows.length} evaluation(s), ${good} good fit (score >= ${minScore}), ${gaps.length} distinct ${status} requirement(s).`];
+  if (gaps.length) lines.push('good critical total  requirement');
   for (const g of gaps.slice(0, int(opts.limit, 30))) {
-    console.log(`${String(g.good).padStart(4)} ${String(g.critical).padStart(8)} ${String(g.total).padStart(5)}  ${g.req}`);
+    lines.push(`${String(g.good).padStart(4)} ${String(g.critical).padStart(8)} ${String(g.total).padStart(5)}  ${g.req}`);
   }
+  if (!opts.out) return console.log(lines.join('\n'));
+  const out = resolve(opts.out);
+  mkdirSync(join(out, '..'), { recursive: true });
+  writeFileSync(out, `${lines.join('\n')}\n`);
+  console.log(`${lines[0]} Wrote ${out}`);
 }
 
 /** Folder for a stored posting: `out/<id>/`, with `:` replaced (Windows paths cannot hold it). */
@@ -1091,7 +1098,9 @@ function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
     out.missing.forEach((m) => missing.add(m));
     if (out.leftovers.length) warnings.push(`${name}.md still holds ${out.leftovers.join(', ')}: fix it before sending, then run pdf again`);
     const pages = name === 'cv' ? pdfPages(readFileSync(out.pdf)) : null;
-    if (pages && pages > 2) warnings.push(`the CV runs to ${pages} pages: shorten cv.md to two, then run pdf again`);
+    // A general CV, or a copy of one, may run to three pages; a tailored one to two.
+    const most = /^general(-|$)/.test(basename(folder)) || cvKind(folder) === 'general' ? 3 : 2;
+    if (pages && pages > most) warnings.push(`the CV runs to ${pages} pages: shorten cv.md to ${most}, then run pdf again`);
     files.push(out.pdf);
     if (name !== 'cv') continue;
     // Warnings only: a parse problem never stops pdf.
