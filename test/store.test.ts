@@ -112,14 +112,14 @@ test("an old posting stays while its company's own board lists it, and goes once
   const lastSeen = db.prepare(`UPDATE jobs SET status = 'evaluated', last_seen = ? WHERE id = 'ashby:beta:gone'`);
   const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
   lastSeen.run(daysAgo(8));
-  logFetch(db, 'ashby:beta', daysAgo(8));
-  logFetch(db, 'ashby:acme', now);
-  assert.equal(removeDropped(db, config, () => false), '', 'the board was not read since');
+  // A refusal (403) starts the interval like a fetch does, but the board was not read.
   logFetch(db, 'ashby:beta', now);
+  assert.equal(removeDropped(db, config, () => false, new Set(['ashby:acme'])), '', 'the board was not read');
+  const read = new Set(['ashby:acme', 'ashby:beta']);
   lastSeen.run(daysAgo(6));
-  assert.equal(removeDropped(db, config, () => false), '');
+  assert.equal(removeDropped(db, config, () => false, read), '');
   lastSeen.run(daysAgo(8));
-  assert.match(removeDropped(db, config, () => false), /1 stale/);
+  assert.match(removeDropped(db, config, () => false, read), /1 stale/);
   assert.deepEqual(rows(db, 'SELECT id FROM jobs'), [{ id: 'ashby:acme:open' }]);
 });
 
@@ -147,4 +147,15 @@ test('openDb makes the keys of stored C++ and C# titles again, once', () => {
     assert.deepEqual(rows(db, 'SELECT dedupe_key FROM jobs'), [{ dedupe_key: 'acme:backend-engineer-c-plus-plus' }]);
     db.close();
   });
+});
+
+test('a scored posting its board still lists stays when the title filter no longer takes it', () => {
+  const db = openDb(':memory:');
+  const open = job('acme:open', { source: 'ashby' });
+  const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+  storeJobs(db, config, 'ashby:acme', [open], daysAgo(9));
+  db.exec("UPDATE jobs SET status = 'evaluated'");
+  const narrower = { ...config, excludeTitles: ['backend'] };
+  storeJobs(db, narrower, 'ashby:acme', [open], daysAgo(0));
+  assert.equal(removeDropped(db, narrower, () => false, new Set(['ashby:acme'])), '');
 });

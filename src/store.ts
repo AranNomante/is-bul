@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { twinLookup } from './db.ts';
-import { dropReason, isStale, OFF_BOARD_DAYS, OWN_BOARDS, screen, type SkipReason } from './filter.ts';
+import { dropReason, isStale, MAX_AGE_DAYS, OFF_BOARD_DAYS, OWN_BOARDS, screen, type SkipReason } from './filter.ts';
 import { guard } from './guard.ts';
 import { dedupeKey, mergeLocations } from './text.ts';
 import type { Config, RawJob } from './types.ts';
@@ -22,16 +22,15 @@ function transaction(db: DatabaseSync, fn: () => void): void {
 
 /**
  * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder (`hasFolder`), no recorded event) that the
- * pre-filter now drops: older than MAX_AGE_DAYS (on a watched company's own board: gone from it for OFF_BOARD_DAYS, or not seen for MAX_AGE_DAYS), a blocked company, an AI interview, a blocked country, or on-site in a Turkish
+ * pre-filter now drops: older than MAX_AGE_DAYS (on a watched company's own board: gone from it for OFF_BOARD_DAYS when this fetch read it (`read`: source keys), or not seen for MAX_AGE_DAYS), a blocked company, an AI interview, a blocked country, or on-site in a Turkish
  * city outside `onsiteCities`. They would only cost triage tokens. A posting still waiting for triage goes through the whole
  * pre-filter again, so a change to the lanes or keywords in config.json reaches it: it moves to its new lane, or goes when no
  * lane takes its title.
  */
-export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: string) => boolean): string {
+export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: string) => boolean, read = new Set<string>()): string {
   const rows = (
     db
-      .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, last_seen, lane_hint, relevance,
-        (SELECT last_run FROM fetch_log WHERE substr(jobs.id, 1, length(source_key) + 1) = source_key || ':') AS source_read FROM jobs
+      .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, last_seen, lane_hint, relevance FROM jobs
       WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)`)
       .all() as unknown as {
       id: string;
@@ -45,7 +44,6 @@ export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: 
       remote: number | null;
       posted_at: string | null;
       last_seen: string;
-      source_read: string | null;
       lane_hint: string;
       relevance: number;
     }[]
@@ -69,8 +67,9 @@ export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: 
       } else {
         reason = dropReason(job, config);
       }
-      // Counted to the board's last read, so a fetch of other sources deletes nothing here; a board no longer watched is not read, hence the second check.
-      if (OWN_BOARDS.includes(r.source) && (isStale(r.last_seen, Date.parse(r.source_read ?? ''), OFF_BOARD_DAYS) || isStale(r.last_seen))) reason ??= 'stale';
+      // A board that was skipped or refused the request says nothing about its postings; one no longer watched is never read, hence the longer limit.
+      const limit = read.has(r.id.split(':', 2).join(':')) ? OFF_BOARD_DAYS : MAX_AGE_DAYS;
+      if (OWN_BOARDS.includes(r.source) && isStale(r.last_seen, Date.now(), limit)) reason ??= 'stale';
       // A tailored posting stays until the owner records what they did with it.
       if (!reason || hasFolder(r.id)) continue;
       delEval.run(r.id);
@@ -131,6 +130,8 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
       const old = stored.get(id) as { description: string; status: string } | undefined;
       // Only a description that extends the stored one counts as filled in, not an edited one.
       const longer = old !== undefined && job.description.length > old.description.length && job.description.startsWith(old.description);
+      // The source still lists it, whether or not the pre-filter would take it today.
+      if (old) touch.run(ts, id);
       const pf = screen(job, config);
       if ('skip' in pf) {
         skipped[pf.skip] = (skipped[pf.skip] ?? 0) + 1;
@@ -141,7 +142,6 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
       kept++;
       const page = job.applyUrl ?? (EMPLOYER_PAGES.includes(job.source) ? job.url : null);
       if (old) {
-        touch.run(ts, id);
         if (page) addLink.run(page, job.applyQuestions ?? null, id);
         if (longer) {
           fill(job, old.status, id, flags);

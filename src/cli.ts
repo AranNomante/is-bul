@@ -233,6 +233,7 @@ async function fetchAll(): Promise<void> {
   if (!tasks.length) fail(`No source matches "${opts.only}"`);
 
   let added = 0;
+  const read = new Set<string>();
   await mapLimit(tasks, 6, async (t) => {
     const last = lastRun.get(t.key) as { last_run: string } | undefined;
     if (!opts.force && last && Date.now() - Date.parse(last.last_run) < t.minHours * 3_600_000) {
@@ -243,6 +244,7 @@ async function fetchAll(): Promise<void> {
       // Stored source by source: LinkedIn takes minutes, and a run stopped meanwhile keeps what the others brought.
       const jobs = await t.run();
       added += storeJobs(db, config, t.key, jobs, now());
+      read.add(t.key);
     } catch (e) {
       const refused = e instanceof Error && e.cause === 403;
       // A refusal (a bot check, say) must not be pushed, so it starts the source's interval too.
@@ -250,7 +252,7 @@ async function fetchAll(): Promise<void> {
       console.log(`${t.key}: ERROR ${e instanceof Error ? e.message : e}${refused ? `; refused, not asked again for ${t.minHours} h` : ''}`);
     }
   });
-  const removed = removeDropped(db, config, (id) => existsSync(outFolder(id)));
+  const removed = removeDropped(db, config, (id) => existsSync(outFolder(id)), read);
   await completeRecruiteeLinks();
   reportPending(added, removed);
 }

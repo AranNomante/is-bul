@@ -51,7 +51,8 @@ async function isbulFill({ contact, answers, files }) {
     }
     return '';
   };
-  const named = (el) => (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => text(id && el.getRootNode().getElementById(id))).join(' ').trim();
+  // A question the form has redrawn meanwhile is off the page, and its root has no getElementById.
+  const named = (el) => (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => text(id && el.getRootNode().getElementById?.(id))).join(' ').trim();
   const labelOf = (el) => [...(el.labels ?? [])].map(text).find(Boolean) || named(el) || el.getAttribute('aria-label') || around([el]) || el.placeholder || '';
   const groupLabel = (els, options) => {
     const box = els[0].closest('fieldset, [role=radiogroup], [role=group]');
@@ -165,17 +166,25 @@ async function isbulFill({ contact, answers, files }) {
 
     // Files first: some boards read the CV and fill in fields from it.
     const uploads = inputs.filter((el) => el.type === 'file');
+    // Attached at an earlier click: some boards empty the input once they have the file.
+    const attached = (f) => [document.body.innerText, ...roots.slice(1).map((r) => r.textContent)].some((s) => s.includes(f.name));
+    let cvBox = false;
+    let skipped;
     for (const el of uploads) {
       const label = labelOf(el);
-      if (/autofill|\bimport\b/i.test(label) || el.files.length) continue;
       const kindOf = (s) => (/resume|\bcv\b|lebenslauf|curriculum|ozgecmis/.test(s) ? 'cv' : /cover|letter|anschreiben|on yazi/.test(s) ? 'letter' : null);
       const own = kindOf(norm(`${el.name} ${el.id}`)) ?? kindOf(norm(label));
       const around = own ? '' : section(el);
-      if (/autofill|autocomplete|\bimport\b/.test(around)) continue;
+      if (/autofill|\bimport\b/i.test(label) || /autofill|autocomplete|\bimport\b/.test(around)) {
+        if (el.files.length) cvBox = true;
+        else skipped ??= el;
+        continue;
+      }
       const kind = own ?? kindOf(around) ?? (uploads.length === 1 ? 'cv' : null);
+      if (kind === 'cv') cvBox = true;
+      if (el.files.length) continue;
       const f = files[kind];
-      // Attached at an earlier click: some boards empty the input once they have the file.
-      if (f && [document.body.innerText, ...roots.slice(1).map((r) => r.textContent)].some((s) => s.includes(f.name))) continue;
+      if (f && attached(f)) continue;
       if (f) {
         const list = new DataTransfer();
         list.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: 'application/pdf' }));
@@ -184,6 +193,8 @@ async function isbulFill({ contact, answers, files }) {
       }
       done(kind === 'cv' ? 'CV' : kind === 'letter' ? 'Cover letter' : label, !!f, el, el.required || kind === 'cv');
     }
+    // The only box for the CV may be the one that also fills in the form: the owner decides.
+    if (skipped && !cvBox && !attached(files.cv)) done('CV', false, skipped, true);
     if (filled.length) await sleep(3000);
 
     for (const el of inputs) {
