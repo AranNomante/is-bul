@@ -180,7 +180,7 @@ Before any model sees a posting, is-bul drops:
 - companies on `blockedCompanies`: AI-interview talent pools, AI-training gig platforms and slow talent marketplaces, each with its reason (`/profile` shows the starter list so you can keep, drop or add companies);
 - places on `blockedCountries`, which `/profile` proposes from the regions whose pay sits well below your level;
 - postings that screen applicants with an AI interview, unless `skipAiInterviews` is `false`;
-- with `skipForeignPermits` on, postings that demand a work permit, residence or citizenship outside Turkey;
+- with `skipForeignPermits` on, postings that demand a work permit, residence or citizenship outside Turkey, or say they are open only in other countries ("available from: Europe, EMEA, Poland");
 - postings whose location rules out working from Turkey;
 - with `onsiteCities` set, on-site or hybrid postings in another Turkish city (on-site work abroad is left to the scoring, since it depends on visa terms);
 - titles outside your lanes, and easy-lane jobs for a language you do not speak.
@@ -405,7 +405,7 @@ Hiçbir model ilanı görmeden önce is-bul şunları düşürür:
 - `blockedCompanies` listesindeki şirketler: AI mülakatlı aday havuzları, AI eğitim gig platformları ve yavaş aracı pazar yerleri, her biri gerekçesiyle (`/profile` başlangıç listesini gösterir; tutmak, çıkarmak ya da eklemek sana kalır);
 - `blockedCountries` listesindeki yerler: `/profile`, maaşları senin seviyenin belirgin altında kalan bölgeleri önerir;
 - `skipAiInterviews` `false` değilse, adayı AI mülakatıyla eleyen ilanlar;
-- `skipForeignPermits` açıksa, Türkiye dışında çalışma izni, oturum ya da vatandaşlık isteyen ilanlar;
+- `skipForeignPermits` açıksa, Türkiye dışında çalışma izni, oturum ya da vatandaşlık isteyen ya da yalnızca başka ülkelere açık olduğunu yazan ("available from: Europe, EMEA, Poland") ilanlar;
 - konumu Türkiye'den çalışmaya izin vermeyen ilanlar;
 - `onsiteCities` ayarlıysa, başka bir Türkiye şehrindeki yerinde ya da hibrit ilanlar (yurt dışında yerinde iş vize şartlarına bağlı olduğu için puanlamaya kalır);
 - hatlarının dışındaki unvanlar ve bilmediğin bir dil için açılmış easy hattı işleri.

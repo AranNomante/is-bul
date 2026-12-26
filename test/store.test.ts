@@ -108,11 +108,19 @@ test("an old posting stays while its company's own board lists it, and goes once
   const db = openDb(':memory:');
   const now = new Date().toISOString();
   const old = { source: 'ashby', postedAt: '2021-01-01T00:00:00.000Z' } as const;
-  assert.equal(storeJobs(db, config, 'x', [job('open', old), job('gone', { ...old, company: 'Beta' })], now), 2);
+  assert.equal(storeJobs(db, config, 'x', [job('acme:open', old), job('beta:gone', { ...old, company: 'Beta' })], now), 2);
+  const lastSeen = db.prepare(`UPDATE jobs SET status = 'evaluated', last_seen = ? WHERE id = 'ashby:beta:gone'`);
+  const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+  lastSeen.run(daysAgo(8));
+  logFetch(db, 'ashby:beta', daysAgo(8));
+  logFetch(db, 'ashby:acme', now);
+  assert.equal(removeDropped(db, config, () => false), '', 'the board was not read since');
+  logFetch(db, 'ashby:beta', now);
+  lastSeen.run(daysAgo(6));
   assert.equal(removeDropped(db, config, () => false), '');
-  db.exec(`UPDATE jobs SET status = 'evaluated', last_seen = '2021-02-01T00:00:00.000Z' WHERE id = 'ashby:gone'`);
+  lastSeen.run(daysAgo(8));
   assert.match(removeDropped(db, config, () => false), /1 stale/);
-  assert.deepEqual(rows(db, 'SELECT id FROM jobs'), [{ id: 'ashby:open' }]);
+  assert.deepEqual(rows(db, 'SELECT id FROM jobs'), [{ id: 'ashby:acme:open' }]);
 });
 
 test('removeDropped keeps every title when excludeTitles is empty', () => {

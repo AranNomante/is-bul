@@ -38,8 +38,11 @@ export function fillContact(markdown: string, contact: Contact = {}): { text: st
   return { text, missing };
 }
 
-/** A web address as a link or a form takes it: with its scheme, and letters outside ASCII ("/in/ağa") percent-encoded. */
-export const webLink = (url: string): string => new URL(/^https?:/.test(url) ? url : `https://${url}`).href;
+/** A web address as a link or a form takes it: with its scheme, and letters outside ASCII ("/in/ağa") percent-encoded. Null for text that is none ("coming soon"). */
+export function webLink(url: string): string | null {
+  const parsed = URL.parse(/^https?:/i.test(url) ? url : `https://${url}`);
+  return parsed?.hostname.includes('.') ? parsed.href : null;
+}
 
 /** The contact details as Markdown links, for the PDF: the text stays as it is, and a click opens the page or a mail. */
 export function linkContact(contact: Contact = {}): Contact {
@@ -47,7 +50,8 @@ export function linkContact(contact: Contact = {}): Contact {
   if (contact.email) linked.email = `[${contact.email}](mailto:${contact.email})`;
   for (const field of ['linkedin', 'github', 'website'] as const) {
     const value = contact[field];
-    if (value) linked[field] = `[${value}](<${webLink(value)}>)`;
+    const href = value && webLink(value);
+    if (href) linked[field] = `[${value}](<${href}>)`;
   }
   return linked;
 }

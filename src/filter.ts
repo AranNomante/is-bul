@@ -115,10 +115,13 @@ export const MAX_AGE_DAYS = 60;
 /** The watched companies' own boards, which list open roles only: there an old posting is still open, so its age drops nothing. */
 export const OWN_BOARDS: string[] = ['greenhouse', 'lever', 'ashby'] satisfies RawJob['source'][];
 
-export function isStale(postedAt: string | null, now = Date.now()): boolean {
+/** How long a posting may be missing from its company's own board before it counts as closed: a board may fail for a few days. */
+export const OFF_BOARD_DAYS = 7;
+
+export function isStale(postedAt: string | null, now = Date.now(), maxDays = MAX_AGE_DAYS): boolean {
   if (!postedAt) return false;
   const t = Date.parse(postedAt);
-  return Number.isFinite(t) && now - t > MAX_AGE_DAYS * 86_400_000;
+  return Number.isFinite(t) && now - t > maxDays * 86_400_000;
 }
 
 // What may follow a blocked name in the company field: legal forms and brand suffixes ("Mercor, Inc.", "Outlier AI", "Turing.com").
@@ -185,6 +188,21 @@ export function needsForeignPermit(text: string): boolean {
   return false;
 }
 
+// Jobgether opens a posting with "the offer is available from: Europe, EMEA, Poland": the regions only say where the countries lie.
+const AVAILABLE_FROM = /offer is available from:([^\n]*)/;
+const REGION = /^(?!south africa$)(?:(?:(?:north|south|east|west|central|southeast|northern|southern|eastern|western|latin|sub-saharan) )*(?:europe|asia|africa|america)|americas|european union|eu|emea|apac|asia pacific|latam|mena|middle east|oceania|)$/;
+// What opens such a posting wider: Turkey, or work from anywhere. "Customers worldwide" and "from anywhere in Poland" do not.
+const OPEN_WIDER = words(
+  String.raw`turkey|türkiye|turkiye|(?:available|work|working|live|living|based|located|remote|remotely|hire|hiring)(?: from)?[ :,(–-]+(?:anywhere(?! (?:with)?in (?!the world|europe|emea))|worldwide|globally)`,
+);
+
+/** Whether a posting's "available from" header names countries abroad only, and nothing in the text opens it wider. */
+export function limitedAbroad(text: string): boolean {
+  const t = norm(text);
+  const places = AVAILABLE_FROM.exec(t)?.[1]?.replace(/\.(?:\s.*)?$/, '').split(',').map((p) => p.trim()) ?? [];
+  return places.some((p) => !REGION.test(p)) && !OPEN_WIDER.test(t);
+}
+
 /** Whether the location names a country on `blockedCountries`, or one of its aliases, as whole words. */
 export function inBlockedCountry(location: string, countries: BlockedCountry[] = []): boolean {
   const terms = countries.flatMap((c) => [c.name, ...(c.aliases ?? [])]).map((t) => escapeRe(norm(t)));
@@ -196,18 +214,19 @@ export type Blocklists = Pick<Config, 'blockedCompanies' | 'blockedCountries' | 
 
 /**
  * Why a posting is left out regardless of lane and reach, or null: too old (not on the company's own board), a blocked company, an AI interview (unless
- * allowed), a location in a blocked country, a work permit or residence abroad it requires (when the owner skips those), on-site or hybrid in a Turkish city the owner does not accept.
+ * allowed), a location in a blocked country, a work permit or residence abroad it requires or countries abroad it is limited to (when the owner skips those), on-site or hybrid in a Turkish city the owner does not accept.
  */
 export function dropReason(
   job: Pick<RawJob, 'company' | 'url' | 'description' | 'postedAt' | 'location'> & Partial<Pick<RawJob, 'source' | 'remote'>>,
   lists: Blocklists = {},
   now = Date.now(),
-): 'stale' | 'blocked' | 'ai-interview' | 'blocked-country' | 'permit' | 'onsite' | null {
+): 'stale' | 'blocked' | 'ai-interview' | 'blocked-country' | 'permit' | 'location' | 'onsite' | null {
   if (!OWN_BOARDS.includes(job.source ?? '') && isStale(job.postedAt, now)) return 'stale';
   if (isBlocked(job, lists.blockedCompanies?.map((b) => b.name))) return 'blocked';
   if (lists.skipAiInterviews !== false && hasAiInterview(job.description)) return 'ai-interview';
   if (inBlockedCountry(job.location, lists.blockedCountries)) return 'blocked-country';
   if (lists.skipForeignPermits && needsForeignPermit(job.description)) return 'permit';
+  if (lists.skipForeignPermits && limitedAbroad(job.description)) return 'location';
   if (onsiteElsewhere(job, lists.onsiteCities)) return 'onsite';
   return null;
 }
@@ -215,7 +234,7 @@ export function dropReason(
 type FilterConfig = LaneRules & Blocklists & Pick<Config, 'homeCity' | 'keywords' | 'languages'>;
 
 /** Why the pre-filter leaves a posting out: a `dropReason`, a place out of reach, no lane for the title, or another language. */
-export type SkipReason = NonNullable<ReturnType<typeof dropReason>> | 'location' | 'title' | 'language';
+export type SkipReason = NonNullable<ReturnType<typeof dropReason>> | 'title' | 'language';
 
 /**
  * Cheap filter before any model sees a posting: not too old, no blocked company, AI interview or blocked country,

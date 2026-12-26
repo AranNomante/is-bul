@@ -74,6 +74,18 @@ test('the filler fills a form and never submits it', { skip: !browser && 'no Chr
   assert.deepEqual(out.left, ['Describe yourself in ten characters *', 'Your birth date *'].sort());
 });
 
+test('the filler reaches fields in shadow roots and picks the resume upload', { skip: !browser && 'no Chrome or Edge' }, () => {
+  const input = { contact: fillerContact(contact, 'Izmir'), answers: [], files: { cv: { name: 'Ada-Lovelace-CV.pdf', data: btoa('%PDF-1.4 cv') } } };
+  const dom = run(
+    'shadow',
+    `document.body.innerHTML = '<div id="host"></div>';
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<div><p>Autocomplete your application</p><div><input type="file" id="a"></div></div><div><p>Resume *</p><div><input type="file" id="b"></div></div><label for="c">First name*</label><input id="c">';
+    isbulFill(${JSON.stringify(input)}).then(() => (document.body.innerHTML = '<pre id="out">' + [...root.querySelectorAll('input')].map((el) => el.files?.[0]?.name ?? (el.type === 'file' ? '' : el.value)).join('|') + '</pre>'))`,
+  );
+  assert.equal(dom.match(/<pre id="out">([^<]*)<\/pre>/)?.[1], '|Ada-Lovelace-CV.pdf|Ada');
+});
+
 test('the dummy page does submit when its button is clicked', { skip: !browser && 'no Chrome or Edge' }, () => {
   assert.match(run('native', `document.querySelector('[type=submit]').click()`), /<p>SUBMITTED<\/p>/);
   assert.match(run('scripted', `document.querySelector('#lever').click()`), /<p>SUBMITTED<\/p>/);
@@ -150,4 +162,9 @@ test('writeFiller leaves out a posting whose CV or cover letter changed after it
   assert.equal(packed(), 0, 'an old letter');
   write('Ada-Lovelace-Cover-Letter.pdf', 400);
   assert.equal(packed(), 1);
+});
+
+test('fillerContact encodes an address and keeps text that is none', () => {
+  const { linkedin, website } = fillerContact({ linkedin: 'linkedin.com/in/ağa', website: 'coming soon' }, 'Izmir');
+  assert.deepEqual([linkedin, website], ['https://linkedin.com/in/a%C4%9Fa', 'coming soon']);
 });

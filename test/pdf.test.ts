@@ -37,6 +37,11 @@ test('linkContact links the email and the pages, keeps the text and encodes lett
   });
 });
 
+test('linkContact leaves text that is no web address as it is', () => {
+  const contact = { linkedin: 'coming soon', github: '@ada', website: 'https://' };
+  assert.deepEqual(linkContact(contact), contact);
+});
+
 test('leftovers finds brackets and TODOs but not Markdown links or ordinary words', () => {
   const md = 'See [my repo](https://x.y). Led [...] work. TODO: metric. [Company Name] rocks. XX users. Tuned insert batches; todo app.';
   assert.deepEqual(leftovers(md), ['[...]', 'TODO', '[Company Name]', 'XX']);

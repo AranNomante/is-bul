@@ -20,7 +20,7 @@ writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...config, kariyerSearc
 
 const db = openDb(join(dir, 'data', 'isbul.db'));
 const insertInto = (d: typeof db, n: number) => d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, first_seen, last_seen)
-  VALUES (?, 'greenhouse', 'Acme', 'Engineer', 'Remote', ?, 'Build APIs.', ?, 'core', 0, '2026-12-01', '2026-12-01')`).run(`greenhouse:acme:${n}`, `https://acme.test/${n}`, `acme:${n}`);
+  VALUES (?, 'greenhouse', 'Acme', 'Engineer', 'Remote', ?, 'Build APIs.', ?, 'core', 0, '2026-12-01', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`).run(`greenhouse:acme:${n}`, `https://acme.test/${n}`, `acme:${n}`);
 for (const n of [1, 2]) insertInto(db, n);
 db.close();
 

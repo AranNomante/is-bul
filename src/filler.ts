@@ -17,7 +17,7 @@ export interface FillerPosting {
   files: { cv: { name: string; path: string }; letter?: { name: string; path: string } };
 }
 
-const link = (url?: string): string | undefined => url && webLink(url);
+const link = (url?: string): string | undefined => url && (webLink(url) ?? url);
 
 /** `config.json`'s contact under the names forms use. Lists give the country as Turkey or Türkiye, some with the province before it. */
 export function fillerContact(contact: Contact, homeCity: string) {

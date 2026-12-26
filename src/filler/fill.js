@@ -18,6 +18,10 @@ async function isbulFill({ contact, answers, files }) {
       .replace(/[^\p{L}\p{N}+]+/gu, ' ')
       .trim();
 
+  // Every element of the page, open shadow roots included: some forms (SmartRecruiters) keep all their fields in them.
+  const deep = (root) => [...root.querySelectorAll('*')].flatMap((el) => [el, ...(el.shadowRoot ? deep(el.shadowRoot) : [])]);
+  const all = (selector) => deep(document).filter((el) => el.matches(selector));
+
   // Statements only the owner can make, private data, and fields that are a trap for bots.
   const NEVER =
     /password|passport|\bnational id|identity (?:number|card)|social security|\bssn\b|date of birth|birth ?da(?:y|te)|\biban\b|bank account|\bgender\b|\brace\b(?! condition)|ethnic|veteran|disabilit|sexual|\bpronouns?\b|\bi (?:agree|consent|certify|confirm|acknowledge|accept|understand)\b|privacy (?:policy|notice)|terms (?:and conditions|of (?:use|service))|\bconsent\b|signature|leave (?:this )?(?:field )?(?:blank|empty)/;
@@ -47,11 +51,21 @@ async function isbulFill({ contact, answers, files }) {
     }
     return '';
   };
-  const named = (el) => (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => text(id && document.getElementById(id))).join(' ').trim();
+  const named = (el) => (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => text(id && el.getRootNode().getElementById(id))).join(' ').trim();
   const labelOf = (el) => [...(el.labels ?? [])].map(text).find(Boolean) || named(el) || el.getAttribute('aria-label') || around([el]) || el.placeholder || '';
   const groupLabel = (els, options) => {
     const box = els[0].closest('fieldset, [role=radiogroup], [role=group]');
     return text(box?.querySelector('legend')) || (box && named(box)) || around(els, options.join(' '));
+  };
+
+  /** The short text around an upload whose own label says only "choose a file", up through shadow hosts. */
+  const section = (el) => {
+    for (let x = el; (x = x.parentElement ?? x.getRootNode().host) && x !== document.body; ) {
+      const s = norm(text(x));
+      if (s.length > 200) break;
+      if (/autofill|autocomplete|\bimport\b|resume|\bcv\b|lebenslauf|curriculum|ozgecmis|cover|anschreiben|on yazi/.test(s)) return s;
+    }
+    return '';
   };
 
   const questions = answers.map(([q, a]) => [norm(q), a]).sort((a, b) => b[0].length - a[0].length);
@@ -91,7 +105,7 @@ async function isbulFill({ contact, answers, files }) {
     return -1;
   };
 
-  const say = (el, ...types) => types.forEach((type) => el.dispatchEvent(new Event(type, { bubbles: true })));
+  const say = (el, ...types) => types.forEach((type) => el.dispatchEvent(new Event(type, { bubbles: true, composed: type === 'input' })));
   const set = (el, value) => {
     const proto = { TEXTAREA: HTMLTextAreaElement, SELECT: HTMLSelectElement }[el.tagName] ?? HTMLInputElement;
     // The prototype's own setter, so that a form built with React sees the change.
@@ -109,7 +123,7 @@ async function isbulFill({ contact, answers, files }) {
 
   /** A searchable list: open it, type the start of the answer, take the one matching option. */
   const choose = async (el, answer) => {
-    const options = () => [...document.querySelectorAll('[role=option]')].filter((o) => visible(o) && !o.closest('button, a[href]'));
+    const options = () => all('[role=option]').filter((o) => visible(o) && !o.closest('button, a[href]'));
     for (const start of new Set([answer].flat().map((a) => a.split(/[.,;:(\n]/)[0].trim()))) {
       el.focus();
       mouse(el, 'mousedown', 'mouseup');
@@ -143,9 +157,11 @@ async function isbulFill({ contact, answers, files }) {
   };
   const mustFill = (el, label) => el.required || el.getAttribute('aria-required') === 'true' || /[*✱]/.test(label);
 
-  window.addEventListener('submit', stop, true);
+  // A submit event does not leave its shadow root, so each root gets its own guard.
+  const roots = [window, ...deep(document).flatMap((el) => el.shadowRoot ?? [])];
+  for (const r of roots) r.addEventListener('submit', stop, true);
   try {
-    const inputs = [...document.querySelectorAll('input, textarea, select')].filter((el) => !el.disabled && !el.readOnly);
+    const inputs = all('input, textarea, select').filter((el) => !el.disabled && !el.readOnly);
 
     // Files first: some boards read the CV and fill in fields from it.
     const uploads = inputs.filter((el) => el.type === 'file');
@@ -153,10 +169,13 @@ async function isbulFill({ contact, answers, files }) {
       const label = labelOf(el);
       if (/autofill|\bimport\b/i.test(label) || el.files.length) continue;
       const kindOf = (s) => (/resume|\bcv\b|lebenslauf|curriculum|ozgecmis/.test(s) ? 'cv' : /cover|letter|anschreiben|on yazi/.test(s) ? 'letter' : null);
-      const kind = kindOf(norm(`${el.name} ${el.id}`)) ?? kindOf(norm(label)) ?? (uploads.length === 1 ? 'cv' : null);
+      const own = kindOf(norm(`${el.name} ${el.id}`)) ?? kindOf(norm(label));
+      const around = own ? '' : section(el);
+      if (/autofill|autocomplete|\bimport\b/.test(around)) continue;
+      const kind = own ?? kindOf(around) ?? (uploads.length === 1 ? 'cv' : null);
       const f = files[kind];
       // Attached at an earlier click: some boards empty the input once they have the file.
-      if (f && document.body.innerText.includes(f.name)) continue;
+      if (f && [document.body.innerText, ...roots.slice(1).map((r) => r.textContent)].some((s) => s.includes(f.name))) continue;
       if (f) {
         const list = new DataTransfer();
         list.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: 'application/pdf' }));
@@ -217,7 +236,7 @@ async function isbulFill({ contact, answers, files }) {
 
     // Ashby's Yes and No: buttons that carry a pressed state.
     const rows = new Map();
-    for (const b of document.querySelectorAll('button[type=button][aria-pressed]')) rows.set(b.parentElement, [...(rows.get(b.parentElement) ?? []), b]);
+    for (const b of all('button[type=button][aria-pressed]')) rows.set(b.parentElement, [...(rows.get(b.parentElement) ?? []), b]);
     for (const [row, buttons] of rows) {
       if (buttons.length < 2 || buttons.some((b) => b.getAttribute('aria-pressed') === 'true')) continue;
       const options = buttons.map(text);
@@ -229,7 +248,7 @@ async function isbulFill({ contact, answers, files }) {
     }
     await sleep(300);
   } finally {
-    window.removeEventListener('submit', stop, true);
+    for (const r of roots) r.removeEventListener('submit', stop, true);
   }
   return { filled, left };
 }
