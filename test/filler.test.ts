@@ -87,17 +87,21 @@ test('the filler reaches fields in shadow roots and picks the resume upload', { 
 });
 
 test('the filler leaves a CV box it skips to the owner, and goes on when the form redraws its questions', { skip: !browser && 'no Chrome or Edge' }, () => {
-  const input = { contact: fillerContact(contact, 'Izmir'), answers: [['Are you open to remote work?', 'Yes']], files: { cv: { name: 'Ada-Lovelace-CV.pdf', data: btoa('%PDF-1.4 cv') } } };
-  const left = (name: string, html: string, before = '') => {
+  const input = { contact: fillerContact(contact, 'Izmir'), answers: [['Are you open to remote work?', 'Yes'], ['Do you have a laptop?', 'Yes']], files: { cv: { name: 'Ada-Lovelace-CV.pdf', data: btoa('%PDF-1.4 cv') } } };
+  /** What it reports as left, then `after`: an expression read from the page once it is done. */
+  const left = (name: string, html: string, before = '', after = `''`) => {
     const dom = run(name, `document.body.innerHTML = ${JSON.stringify(html)}; ${before}
-      isbulFill(${JSON.stringify(input)}).then((r) => r.left.join('|') || 'none', (e) => 'failed: ' + e.message).then((s) => (document.body.innerHTML = '<pre id="out">' + s + '</pre>'))`);
+      isbulFill(${JSON.stringify(input)}).then((r) => (r.left.join('|') || 'none') + ${after}, (e) => 'failed: ' + e.message).then((s) => (document.body.innerHTML = '<pre id="out">' + s + '</pre>'))`);
     return dom.match(/<pre id="out">([^<]*)<\/pre>/)?.[1];
   };
   assert.equal(left('only', '<div><p>Upload your resume to autofill your application</p><div><input type="file"></div></div>'), 'CV');
   assert.equal(left('one-block', '<div><p>Autocomplete your application</p><input type="file"><p>Resume *</p><input type="file"></div>'), 'CV');
   assert.equal(left('both', '<div><p>Autocomplete your application</p><div><input type="file"></div></div><div><p>Resume *</p><div><input type="file"></div></div>'), 'none');
-  const question = '<div id="w"><div role="radiogroup" aria-labelledby="q"><span id="q">Are you open to remote work?</span><label><input type="radio" name="a">Yes</label><label><input type="radio" name="a">No</label></div></div>';
-  assert.equal(left('redrawn', `<label for="r">Resume</label><input type="file" id="r">${question}`, "r.addEventListener('change', () => (w.innerHTML = w.innerHTML));"), 'none');
+  const question = '<div id="w"><label for="e">Email *</label><input id="e" type="email"><div role="radiogroup" aria-labelledby="q"><span id="q">Are you open to remote work?</span><label><input type="radio" name="a" value="yes">Yes</label><label><input type="radio" name="a" value="no">No</label></div></div>';
+  assert.equal(left('redrawn', `<label for="r">Resume</label><input type="file" id="r">${question}`, "r.addEventListener('change', () => (w.innerHTML = w.innerHTML));", "' ' + w.querySelector('[type=email]').value + ' ' + w.querySelector(':checked')?.value"), 'none ada@acme.test yes');
+  // An answer that redraws the next question: that one is left to the owner, not reported as filled.
+  const next = '<div id="n"><fieldset><legend>Do you have a laptop? *</legend><label><input type="radio" name="b" value="yes">Yes</label><label><input type="radio" name="b" value="no">No</label></fieldset></div>';
+  assert.equal(left('chained', `${question}${next}`, "w.addEventListener('change', () => (n.innerHTML = n.innerHTML));"), 'Do you have a laptop? *');
 });
 
 test('the dummy page does submit when its button is clicked', { skip: !browser && 'no Chrome or Edge' }, () => {

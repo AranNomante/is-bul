@@ -162,10 +162,11 @@ async function isbulFill({ contact, answers, files }) {
   const roots = [window, ...deep(document).flatMap((el) => el.shadowRoot ?? [])];
   for (const r of roots) r.addEventListener('submit', stop, true);
   try {
-    const inputs = all('input, textarea, select').filter((el) => !el.disabled && !el.readOnly);
+    // Asked again at each step: a form may redraw its fields once it has the CV, and the old ones are off the page then.
+    const fields = () => all('input, textarea, select').filter((el) => !el.disabled && !el.readOnly);
 
     // Files first: some boards read the CV and fill in fields from it.
-    const uploads = inputs.filter((el) => el.type === 'file');
+    const uploads = fields().filter((el) => el.type === 'file');
     // Attached at an earlier click: some boards empty the input once they have the file.
     const attached = (f) => [document.body.innerText, ...roots.slice(1).map((r) => r.textContent)].some((s) => s.includes(f.name));
     let cvBox = false;
@@ -197,7 +198,7 @@ async function isbulFill({ contact, answers, files }) {
     if (skipped && !cvBox && !attached(files.cv)) done('CV', false, skipped, true);
     if (filled.length) await sleep(3000);
 
-    for (const el of inputs) {
+    for (const el of fields()) {
       if (['file', 'radio', 'checkbox', 'hidden', 'submit', 'button', 'image', 'reset', 'password'].includes(el.type)) continue;
       if (!el.isConnected || !visible(el)) continue;
       const label = labelOf(el);
@@ -231,7 +232,7 @@ async function isbulFill({ contact, answers, files }) {
 
     // Radio buttons and checkboxes that share a name are one question; a checkbox alone is a statement, for the owner.
     const groups = new Map();
-    for (const el of inputs) if (['radio', 'checkbox'].includes(el.type) && el.name) groups.set(`${el.type} ${el.name}`, [...(groups.get(`${el.type} ${el.name}`) ?? []), el]);
+    for (const el of fields()) if (['radio', 'checkbox'].includes(el.type) && el.name) groups.set(`${el.type} ${el.name}`, [...(groups.get(`${el.type} ${el.name}`) ?? []), el]);
     for (const els of groups.values()) {
       if (els.length < 2 || els.some((el) => el.checked)) continue;
       const options = els.map((el) => text(el.labels?.[0]) || el.value);
@@ -240,7 +241,7 @@ async function isbulFill({ contact, answers, files }) {
       // Several boxes: one answer per line, or commas between them.
       const ways = !answer ? [] : els[0].type === 'radio' ? [[answer]] : [/\n|,\s*/, /\n/].map((by) => [answer].flat()[0].split(by));
       const wanted = ways.map((way) => way.map((a) => pick(a, options))).find((way) => way.every((i) => i >= 0));
-      const ok = !!wanted;
+      const ok = !!wanted && els[0].isConnected;
       if (ok) for (const i of new Set(wanted)) els[i].click();
       done(label, ok, els[0].closest('fieldset') ?? els[0], mustFill(els[0], label));
     }

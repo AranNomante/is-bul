@@ -63,7 +63,7 @@ test('a stored posting whose full text rules it out gets that text, so removeDro
   storeJobs(db, strict, 'x', [job('1')], TS);
   storeJobs(db, strict, 'x', [job('1', { description: 'Build APIs.\n\nYou must be authorized to work in the US.' }), job('2', { description: 'US citizenship required.' })], TS);
   assert.deepEqual(rows(db, 'SELECT id FROM jobs'), [{ id: 'remotive:1' }]);
-  assert.match(removeDropped(db, strict, () => false), /1 permit/);
+  assert.match(removeDropped(db, strict, () => false, new Set()), /1 permit/);
   assert.deepEqual(rows(db, 'SELECT id FROM jobs'), []);
 });
 
@@ -73,7 +73,7 @@ test('a merged row is on-site only when all its postings are, so a remote one is
   const twins = (a: boolean | null, b: boolean | null) => {
     db.exec('DELETE FROM jobs');
     storeJobs(db, c, 'x', [job('1', { location: 'Türkiye', remote: a }), job('2', { location: 'Istanbul', remote: b })], TS);
-    return [rows(db, 'SELECT remote FROM jobs')[0]?.remote, removeDropped(db, c, () => false)];
+    return [rows(db, 'SELECT remote FROM jobs')[0]?.remote, removeDropped(db, c, () => false, new Set())];
   };
   assert.deepEqual(twins(false, true), [1, '']);
   assert.deepEqual(twins(true, null), [1, '']);
@@ -99,7 +99,7 @@ test('removeDropped deletes only what the owner has not acted on, and moves a po
   db.exec(`UPDATE jobs SET company = 'Blockedco' WHERE id != 'remotive:moved'; UPDATE jobs SET lane_hint = 'easy' WHERE id = 'remotive:moved';
     UPDATE jobs SET status = 'evaluated' WHERE id = 'remotive:evaluated'; UPDATE jobs SET status = 'saved' WHERE id = 'remotive:saved';
     INSERT INTO events (job_id, kind, date, created_at) VALUES ('remotive:event', 'other', '2026-12-01', '')`);
-  const said = removeDropped(db, { ...config, blockedCompanies: [{ name: 'Blockedco', reason: '' }] }, (id) => id === 'remotive:folder');
+  const said = removeDropped(db, { ...config, blockedCompanies: [{ name: 'Blockedco', reason: '' }] }, (id) => id === 'remotive:folder', new Set());
   assert.equal(said, ' Moved to another lane: 1. Removed from the database: 2 blocked.');
   assert.deepEqual(rows(db, 'SELECT id FROM jobs ORDER BY id').map((r) => r.id), ['remotive:event', 'remotive:folder', 'remotive:moved', 'remotive:saved']);
 });
@@ -126,7 +126,7 @@ test("an old posting stays while its company's own board lists it, and goes once
 test('removeDropped keeps every title when excludeTitles is empty', () => {
   const db = openDb(':memory:');
   storeJobs(db, config, 'x', [job('1', { title: 'Backend Engineer (Remote)' }), job('2', { title: 'Backend Engineer - Payments' })], TS);
-  assert.equal(removeDropped(db, { ...config, excludeTitles: [] }, () => false), '');
+  assert.equal(removeDropped(db, { ...config, excludeTitles: [] }, () => false, new Set()), '');
 });
 
 test('openDb waits for another command that is writing', () => {
@@ -149,7 +149,7 @@ test('openDb makes the keys of stored C++ and C# titles again, once', () => {
   });
 });
 
-test('a scored posting its board still lists stays when the title filter no longer takes it', () => {
+test('a scored posting its board still lists stays when the title filter no longer takes it, and goes when it moves out of reach', () => {
   const db = openDb(':memory:');
   const open = job('acme:open', { source: 'ashby' });
   const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
@@ -157,5 +157,10 @@ test('a scored posting its board still lists stays when the title filter no long
   db.exec("UPDATE jobs SET status = 'evaluated'");
   const narrower = { ...config, excludeTitles: ['backend'] };
   storeJobs(db, narrower, 'ashby:acme', [open], daysAgo(0));
-  assert.equal(removeDropped(db, narrower, () => false, new Set(['ashby:acme'])), '');
+  const read = new Set(['ashby:acme']);
+  assert.equal(removeDropped(db, narrower, () => false, read), '');
+
+  db.prepare('UPDATE jobs SET last_seen = ?').run(daysAgo(9));
+  storeJobs(db, config, 'ashby:acme', [{ ...open, location: 'Remote, United States' }], daysAgo(0));
+  assert.match(removeDropped(db, config, () => false, read), /1 stale/, 'the job has moved out of reach');
 });
