@@ -36,9 +36,12 @@ export async function request(url: string, accept: string, wait: (ms: number) =>
   }
 }
 
+/** `cause` is the status, so `fetch` can tell a refusal (403) from other failures. */
+const failure = (res: Response, url: string): Error => new Error(`HTTP ${res.status} from ${new URL(url).host}`, { cause: res.status });
+
 export async function getJson<T>(url: string): Promise<T> {
   const res = await request(url, 'application/json');
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
+  if (!res.ok) throw failure(res, url);
   return (await res.json()) as T;
 }
 
@@ -48,9 +51,21 @@ export async function getStatus(url: string, accept: string): Promise<{ status: 
   return { status: res.status, body: await res.text() };
 }
 
+/** `getStatus` for several requests in a row: a host that answered 403 is asked nothing more, and its later answers are 403 too. */
+export function statusAsker(get = getStatus): typeof getStatus {
+  const refused = new Set<string>();
+  return async (url, accept) => {
+    const { host } = new URL(url);
+    if (refused.has(host)) return { status: 403, body: '' };
+    const answer = await get(url, accept);
+    if (answer.status === 403) refused.add(host);
+    return answer;
+  };
+}
+
 /** An HTML page, for sources without a JSON API. */
 export async function getText(url: string): Promise<string> {
   const res = await request(url, 'text/html');
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
+  if (!res.ok) throw failure(res, url);
   return res.text();
 }

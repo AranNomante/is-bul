@@ -1,11 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { LANES, VERDICTS } from './evals.ts';
 
 /** Workflow order of `jobs.status`; the funnel, `status` and the CLI help follow it. */
 export const STATUSES = ['new', 'evaluated', 'saved', 'applied', 'interview', 'offer', 'rejected', 'skipped', 'closed'];
-const VERDICTS = ['apply', 'maybe', 'skip'];
-const LANES = ['core', 'diploma', 'easy'];
 
 export interface Count {
   name: string;

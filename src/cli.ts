@@ -1,15 +1,13 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { agentTarget, type AiTarget, type Posting, runAgent, scoreBatch } from './ai.ts';
-import { openDb, ROOT, twinLookup } from './db.ts';
+import { openDb, ROOT } from './db.ts';
 import { LANES, saveEvaluations, validate, VERDICTS } from './evals.ts';
-import { dropReason, screen, type SkipReason } from './filter.ts';
-import { guard } from './guard.ts';
-import { getStatus } from './http.ts';
+import { statusAsker } from './http.ts';
 import { appliedPostings } from './inbox.ts';
-import { checkMail, readAndDelete } from './mail.ts';
-import { addEvent, KIND_STATUS, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
+import { checkMail, mailParts, readAndDelete } from './mail.ts';
+import { addEvent, KIND_STATUS, localDate, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, markdownToPdf, parseCheck, pdfPages, sourceCvPath } from './pdf.ts';
 import { openInBrowser, writeFiller } from './filler.ts';
 import { FRESH_POINTS, type ListRow, listTable, ORDER } from './list.ts';
@@ -20,8 +18,9 @@ import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, formPage, openQ
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
 import { parseWebResults } from './sources/websearch.ts';
-import { dedupeKey, excerpt, hiringEmail, mergeLocations } from './text.ts';
-import type { Config, RawJob } from './types.ts';
+import { logFetch, removeDropped, storeJobs } from './store.ts';
+import { excerpt, hiringEmail } from './text.ts';
+import type { Config } from './types.ts';
 import { evalRows, GOOD_FIT_SCORE, rankGaps } from './upskill.ts';
 
 const USAGE = `is-bul (run from the repository root)
@@ -50,7 +49,8 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts save-evals <file.json> [<file.json>...] [--check] [--out <file>]
       Store evaluations: each file a JSON array, or one object. --check marks detailed checks (job-checker): a check
       replaces a triage and keeps the triage's score and verdict beside it; a triage never replaces a check.
-      --out then writes the saved postings as show --out does, with the new evaluation.
+      --out then writes the saved postings as show --out does, with the new evaluation. A file in data/tmp is deleted once
+      all of it is saved.
   node src/cli.ts triage [--lane core|diploma|easy] [--limit 25] [--batches 4] [--flagged] [--ai <platform>] [--model <model>] [--compare]
       pending, the job-triage agent and save-evals in one command, with the agent on another AI platform's API: up to
       --batches batches of --limit postings (on a local server one after another, 5 postings each). A posting without a valid
@@ -92,8 +92,8 @@ const USAGE = `is-bul (run from the repository root)
       One request per posting to its source, and one to its employer's board or page when freehire gave it: prints open,
       closed or unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice, freehire's closed date) a posting not yet
-      acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403; HN, Remotive, Remote OK and LinkedIn have
-      no check.
+      acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403, and asks a site that answered 403
+      nothing more; HN, Remotive, Remote OK and LinkedIn have no check.
   node src/cli.ts stats
       Counts by source, status and lane, and how detailed checks moved the triage's scores and verdicts.
   node src/cli.ts report [--out <file>]
@@ -189,9 +189,6 @@ const now = () => new Date().toISOString();
 
 /** SQL, 1 or 0 for a row of `jobs j`: its link leads to the application, so the owner need not find one. */
 const DIRECT = `(coalesce(j.apply_url, '') != '' OR j.source NOT IN (${OWNER_LINK_SOURCES.map((s) => `'${s}'`).join(', ')}))`;
-/** Sources whose posting URL is the employer's own page. */
-const EMPLOYER_PAGES = ['greenhouse', 'lever', 'ashby', 'websearch'];
-
 function int(value: string | undefined, fallback: number): number {
   if (value === undefined) return fallback;
   const n = Number(value);
@@ -203,17 +200,6 @@ function arg(i: number, usage: string): string {
   const v = args[i];
   if (!v) fail(`Usage: node src/cli.ts ${usage}`);
   return v;
-}
-
-function transaction(fn: () => void): void {
-  db.exec('BEGIN');
-  try {
-    fn();
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -229,69 +215,10 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   return out;
 }
 
-type Outcome = { key: string; jobs: RawJob[] } | { key: string; error: string } | { key: string; skipped: true };
-
 function readConfig(): Config {
   const configPath = join(ROOT, 'config.json');
   if (!existsSync(configPath)) fail('config.json is missing: run /profile, or copy config.example.json to config.json and fill it in');
   return JSON.parse(readFileSync(configPath, 'utf8')) as Config;
-}
-
-/**
- * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder, no recorded event) that the
- * pre-filter now drops: older than MAX_AGE_DAYS, a blocked company, an AI interview, a blocked country, or on-site in a Turkish
- * city outside `onsiteCities`. They would only cost triage tokens. A posting still waiting for triage goes through the whole
- * pre-filter again, so a change to the lanes or keywords in config.json reaches it: it moves to its new lane, or goes when no
- * lane takes its title.
- */
-function removeDropped(config: Config): string {
-  const rows = (
-    db
-      .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, lane_hint, relevance FROM jobs
-      WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)`)
-      .all() as unknown as {
-      id: string;
-      status: string;
-      source: RawJob['source'];
-      company: string;
-      title: string;
-      url: string;
-      description: string;
-      location: string;
-      remote: number | null;
-      posted_at: string | null;
-      lane_hint: string;
-      relevance: number;
-    }[]
-  ).map((r) => ({ ...r, remote: r.remote === null ? null : r.remote === 1 }));
-  const counts: Record<string, number> = {};
-  let moved = 0;
-  const delEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
-  const delJob = db.prepare('DELETE FROM jobs WHERE id = ?');
-  const setLane = db.prepare('UPDATE jobs SET lane_hint = ?, relevance = ? WHERE id = ?');
-  transaction(() => {
-    for (const r of rows) {
-      const job = { ...r, externalId: r.id, salary: null, postedAt: r.posted_at };
-      let reason: SkipReason | null;
-      if (r.status === 'new') {
-        const pf = screen(job, config);
-        reason = 'skip' in pf ? pf.skip : null;
-        if ('lane' in pf && (pf.lane !== r.lane_hint || pf.relevance !== r.relevance)) {
-          setLane.run(pf.lane, pf.relevance, r.id);
-          if (pf.lane !== r.lane_hint) moved++;
-        }
-      } else {
-        reason = dropReason(job, config);
-      }
-      // A tailored posting stays until the owner records what they did with it.
-      if (!reason || existsSync(outFolder(r.id))) continue;
-      delEval.run(r.id);
-      delJob.run(r.id);
-      counts[reason] = (counts[reason] ?? 0) + 1;
-    }
-  });
-  const parts = Object.entries(counts).map(([reason, k]) => `${k} ${reason}`);
-  return `${moved ? ` Moved to another lane: ${moved}.` : ''}${parts.length ? ` Removed from the database: ${parts.join(', ')}.` : ''}`;
 }
 
 async function fetchAll(): Promise<void> {
@@ -300,32 +227,25 @@ async function fetchAll(): Promise<void> {
   const tasks = sourceTasks(config).filter((t) => !opts.only || t.key === opts.only || t.key.startsWith(`${opts.only}:`));
   if (!tasks.length) fail(`No source matches "${opts.only}"`);
 
-  const outcomes = await mapLimit(tasks, 6, async (t): Promise<Outcome> => {
+  let added = 0;
+  await mapLimit(tasks, 6, async (t) => {
     const last = lastRun.get(t.key) as { last_run: string } | undefined;
     if (!opts.force && last && Date.now() - Date.parse(last.last_run) < t.minHours * 3_600_000) {
-      return { key: t.key, skipped: true };
+      console.log(`${t.key}: skipped, asked less than its interval ago (--force to override)`);
+      return;
     }
     try {
-      return { key: t.key, jobs: await t.run() };
+      // Stored source by source: LinkedIn takes minutes, and a run stopped meanwhile keeps what the others brought.
+      const jobs = await t.run();
+      added += storeJobs(db, config, t.key, jobs, now());
     } catch (e) {
-      return { key: t.key, error: e instanceof Error ? e.message : String(e) };
+      const refused = e instanceof Error && e.cause === 403;
+      // A refusal (a bot check, say) must not be pushed, so it starts the source's interval too.
+      if (refused) logFetch(db, t.key, now());
+      console.log(`${t.key}: ERROR ${e instanceof Error ? e.message : e}${refused ? `; refused, not asked again for ${t.minHours} h` : ''}`);
     }
   });
-
-  const ts = now();
-  let added = 0;
-  for (const o of outcomes) {
-    if ('skipped' in o) {
-      console.log(`${o.key}: skipped, fetched less than its interval ago (--force to override)`);
-      continue;
-    }
-    if ('error' in o) {
-      console.log(`${o.key}: ERROR ${o.error}`);
-      continue;
-    }
-    added += storeJobs(config, o.key, o.jobs, ts);
-  }
-  const removed = removeDropped(config);
+  const removed = removeDropped(db, config, (id) => existsSync(outFolder(id)));
   await completeRecruiteeLinks();
   reportPending(added, removed);
 }
@@ -343,106 +263,6 @@ async function completeRecruiteeLinks(): Promise<void> {
     const read = await fetchRecruiteeQuestions(r.apply_url).catch(() => null);
     if (read) setUrl.run(read.formUrl.replace(/\/c\/new$/, ''), r.id);
   });
-}
-
-/**
- * Stores one source's postings: the integrity check, the pre-filter, then a new row, a filled-in description, or a twin
- * row's extra city; a row without an employer link takes one from a later fetch or a twin. Prints the source's counts and
- * returns how many postings are new.
- */
-function storeJobs(config: Config, sourceKey: string, jobs: RawJob[], ts: string): number {
-  const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
-  // The same role in another source, or in another city of the same source, is one row that lists the cities.
-  const twinOf = twinLookup(db);
-  const addCity = db.prepare('UPDATE jobs SET location = ? WHERE id = ?');
-  const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
-  // Never on a Himalayas posting (its API terms), nor over a link the owner gave.
-  const addLink = db.prepare(`UPDATE jobs SET apply_url = ?, apply_questions = ?
-    WHERE id = ? AND source IN ('freehire', 'linkedin') AND coalesce(apply_url, '') = ''`);
-  // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
-  const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ?, flags = ? WHERE id = ?');
-  const dropEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
-  const insert = db.prepare(`INSERT INTO jobs
-    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen, flags,
-      apply_url, apply_questions)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const logRun = db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
-    ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run`);
-
-  let kept = 0;
-  let fresh = 0;
-  let duplicates = 0;
-  let filled = 0;
-  const skipped: Partial<Record<SkipReason, number>> = {};
-  transaction(() => {
-    for (const raw of jobs) {
-      // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
-      const { job, flags } = guard(raw);
-      const pf = screen(job, config);
-      if ('skip' in pf) {
-        skipped[pf.skip] = (skipped[pf.skip] ?? 0) + 1;
-        continue;
-      }
-      kept++;
-      const id = `${job.source}:${job.externalId}`;
-      const old = stored.get(id) as { description: string; status: string } | undefined;
-      const page = job.applyUrl ?? (EMPLOYER_PAGES.includes(job.source) ? job.url : null);
-      if (old) {
-        touch.run(ts, id);
-        if (page) addLink.run(page, job.applyQuestions ?? null, id);
-        // Only a description that extends the stored one counts as filled in, not an edited one.
-        if (job.description.length > old.description.length && job.description.startsWith(old.description)) {
-          // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
-          const retriage = old.status === 'new' || old.status === 'evaluated';
-          if (retriage) dropEval.run(id);
-          fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, flags.join('; '), id);
-          filled++;
-        }
-        continue;
-      }
-      const key = dedupeKey(job.company, job.title);
-      const twin = twinOf(key, page !== null);
-      if (twin) {
-        touch.run(ts, twin.id);
-        if (page) addLink.run(page, job.applyQuestions ?? null, twin.id);
-        const cities = mergeLocations(twin.location, job.location);
-        if (cities !== twin.location) addCity.run(cities, twin.id);
-        duplicates++;
-        continue;
-      }
-      insert.run(
-        id,
-        job.source,
-        job.company,
-        job.title,
-        job.location,
-        job.remote === null ? null : Number(job.remote),
-        job.url,
-        job.description,
-        job.salary,
-        job.postedAt,
-        key,
-        pf.lane,
-        pf.relevance,
-        ts,
-        ts,
-        flags.join('; '),
-        job.applyUrl ?? null,
-        job.applyQuestions ?? null,
-      );
-      fresh++;
-    }
-    logRun.run(sourceKey, ts);
-  });
-  // Why the rest were left out, most first: a place out of reach, a title in no lane, too old and so on.
-  const why = Object.entries(skipped)
-    .sort((a, b) => b[1] - a[1])
-    .map(([reason, n]) => `${n} ${reason}`)
-    .join(', ');
-  console.log(
-    `${sourceKey}: ${jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}${why ? ` (left out: ${why})` : ''}`,
-  );
-  return fresh;
 }
 
 /** The postings waiting for triage, counted per lane, the flagged ones listed first, after `fetch` or `websearch-save`. */
@@ -477,7 +297,7 @@ function websearchSave(file: string): void {
   if (!Array.isArray(parsed)) fail(`${file}: expected a JSON array of search results`);
   const { jobs, rejected } = parseWebResults(parsed);
   if (rejected.length) console.log(`${rejected.length} rejected:\n${rejected.map((r) => `  ${r}`).join('\n')}`);
-  reportPending(storeJobs(config, 'websearch', jobs, now()), '');
+  reportPending(storeJobs(db, config, 'websearch', jobs, now()), '');
 }
 
 /**
@@ -577,8 +397,10 @@ function show(refs: string[]): void {
 }
 
 /**
- * Each file in turn (src/evals.ts); a file that cannot be read or parsed is reported and the others are still saved. With
- * --out, the saved postings are then written as `show --out` writes them, so the next agent reads the new evaluation.
+ * Each file in turn (src/evals.ts); a file that cannot be read or parsed is reported and the others are still saved. A file in
+ * data/tmp is deleted once all of it is saved: the next round uses the same names, and an agent that wrote nothing would
+ * otherwise have the last round's file saved again. With --out, the saved postings are then written as `show --out` writes them,
+ * so the next agent reads the new evaluation.
  */
 function saveEvals(files: string[], check: boolean): void {
   const ts = now();
@@ -598,6 +420,8 @@ function saveEvals(files: string[], check: boolean): void {
     if (errors.length) {
       console.error(`${file}: ${errors.length} rejected:\n${errors.join('\n')}`);
       process.exitCode = 1;
+    } else if (dirname(resolve(file)) === join(ROOT, 'data', 'tmp')) {
+      rmSync(file);
     }
   }
   if (opts.out && savedIds.length) show(savedIds);
@@ -759,7 +583,7 @@ function outcome(): void {
   const kind = arg(1, usage);
   // Anything starting with a digit is the date, so a mistyped one fails instead of becoming a note.
   const dated = /^\d/.test(args[2] ?? '');
-  const date = dated ? (args[2] as string) : now().slice(0, 10);
+  const date = dated ? (args[2] as string) : localDate();
   const notes = args.slice(dated ? 3 : 2).join(' ');
   let r: ReturnType<typeof addEvent>;
   try {
@@ -836,12 +660,7 @@ function mailCheck(files: string[]): void {
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e));
   }
-  const parts: { html?: string; plain?: string } = {};
-  files.forEach((f, i) => {
-    if (/\.html?$/i.test(f)) parts.html = texts[i];
-    else parts.plain = texts[i];
-  });
-  const { flags, linkHosts } = checkMail(parts);
+  const { flags, linkHosts } = checkMail(mailParts(files, texts));
   console.log(
     flags.length
       ? `mail-check: ${flags.length} flag${flags.length === 1 ? '' : 's'}\n${flags.map((f) => `  - ${f}`).join('\n')}`
@@ -857,6 +676,7 @@ const UNSURE_PAGE = /^https:\/\/(?:jobs\.lever\.co|[^/]+\.myworkdayjobs\.com)\/|
 
 /** One request per posting, and one to its employer's page when that is known; with several, each line starts with the posting's id. */
 async function alive(refs: string[]): Promise<void> {
+  const ask = statusAsker();
   for (const ref of refs) {
     const job = db.prepare('SELECT id, source, url, apply_url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
       | { id: string; source: string; url: string; apply_url: string | null; status: string }
@@ -875,15 +695,15 @@ async function alive(refs: string[]): Promise<void> {
     }
     let result: Alive;
     try {
-      const { status, body } = await getStatus(request.url, request.accept);
+      const { status, body } = await ask(request.url, request.accept);
       result = judgeAlive(job, status, body);
       // freehire learns of a closed posting late: 6 of 54 employer pages opened on 2026-12-17 were already gone.
       if (result.state === 'open' && job.apply_url && !UNSURE_PAGE.test(job.apply_url)) {
         const board = boardJob(job.apply_url);
-        const ask = (board && aliveRequest(board)) ?? { url: job.apply_url, accept: 'text/html' };
-        const page = await getStatus(ask.url, ask.accept);
-        const there: Alive | null = board ? judgeAlive(board, page.status, page.body) : null;
-        if (there?.state === 'closed') result = there;
+        const there = (board && aliveRequest(board)) ?? { url: job.apply_url, accept: 'text/html' };
+        const page = await ask(there.url, there.accept);
+        const onBoard: Alive | null = board ? judgeAlive(board, page.status, page.body) : null;
+        if (onBoard?.state === 'closed') result = onBoard;
         else if (!board && (page.status === 404 || page.status === 410)) result = { state: 'closed', reason: `HTTP ${page.status} from the employer's page` };
       }
     } catch (e) {

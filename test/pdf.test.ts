@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { fillContact, keywordFit, leftovers, parseCheck, pdfName, pdfPages, sourceCvPath } from '../src/pdf.ts';
+import { fillContact, findPandoc, keywordFit, leftovers, markdownToPdf, parseCheck, pdfName, pdfPages, sourceCvPath } from '../src/pdf.ts';
 
 test('fillContact fills the placeholders it has values for and takes out the rest with their separators', () => {
   const md = 'City, Turkey · [email] · [phone] · [LinkedIn] · [GitHub] · [website]\n\nMail me at [email].';
@@ -139,4 +142,18 @@ test('keywordFit splits the posting terms of the keyword list into those the CV 
     missing: ['kafka'],
   });
   assert.deepEqual(keywordFit('Build an AI agent.', 'Built AI agents.', ['ai agent']), { found: ['ai agent'], missing: [] });
+});
+
+const pandoc = findPandoc();
+test('markdownToPdf never leaves an old PDF behind to pass for the new one', { skip: !pandoc && 'no pandoc' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'isbul-pdf-'));
+  try {
+    writeFileSync(join(dir, 'cv.md'), '# Ada Lovelace');
+    writeFileSync(join(dir, 'Ada-Lovelace-CV.pdf'), 'old');
+    // Node stands in for a browser that fails: it knows none of the options.
+    assert.throws(() => markdownToPdf(dir, 'cv', { name: 'Ada Lovelace' }, dir, { pandoc: pandoc as string, browser: process.execPath }));
+    assert.equal(existsSync(join(dir, 'Ada-Lovelace-CV.pdf')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

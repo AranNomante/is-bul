@@ -13,6 +13,9 @@ export const SILENT_DAYS = 14;
 
 const DAY = 86_400_000;
 
+/** Today where the owner is, YYYY-MM-DD: in UTC it is still yesterday for the first hours of a Turkish day. */
+export const localDate = (d = new Date()): string => d.toLocaleDateString('sv-SE');
+
 /** A real calendar date written YYYY-MM-DD (Date.parse alone takes 2026-02-30 as March 2). */
 export function isIsoDate(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;

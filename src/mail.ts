@@ -144,6 +144,12 @@ function guardFlags(text: string, where: string): string[] {
   return guard({ company: '', title: '', location: '', description: text, salary: null }).flags.map((f) => f.replace(/^([a-z-]+):/, `$1${where}:`));
 }
 
+/** The files' texts as the parts of one message, by file name: `.html` is the HTML part, any other plain text. Two of a kind are joined. */
+export function mailParts(files: string[], texts: string[]): { html?: string; plain?: string } {
+  const of = (html: boolean) => texts.filter((_, i) => /\.html?$/i.test(files[i] as string) === html).join('\n') || undefined;
+  return { html: of(true), plain: of(false) };
+}
+
 /** Every check on one message: its HTML part when it has one, and its plain-text part. */
 export function checkMail({ html, plain }: { html?: string; plain?: string }): MailCheck {
   const hidden = html ? hiddenParts(html) : [];

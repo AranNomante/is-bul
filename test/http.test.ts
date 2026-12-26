@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { request, retryDelay } from '../src/http.ts';
+import { getJson, request, retryDelay, statusAsker } from '../src/http.ts';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -45,4 +45,18 @@ test('request never retries a 403 or a long Retry-After', async () => {
   const g = fakeFetch([429], { 'retry-after': '3600' });
   assert.equal((await request('https://example.test/jobs', 'text/html', noWait)).status, 429);
   assert.equal(g.calls(), 1);
+});
+
+test('statusAsker asks a host that answered 403 nothing more, and other hosts still', async () => {
+  const f = fakeFetch([403, 200]);
+  const ask = statusAsker();
+  assert.equal((await ask('https://a.test/1', 'text/html')).status, 403);
+  assert.equal((await ask('https://a.test/2', 'text/html')).status, 403);
+  assert.equal(f.calls(), 1);
+  assert.equal((await ask('https://b.test/1', 'text/html')).status, 200);
+});
+
+test('a failed request carries its status, so fetch can tell a refusal', async () => {
+  fakeFetch([403]);
+  await assert.rejects(getJson('https://a.test/1'), { message: 'HTTP 403 from a.test', cause: 403 });
 });

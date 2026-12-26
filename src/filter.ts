@@ -1,19 +1,18 @@
+import { LANES } from './evals.ts';
 import { escapeRe, norm, relevance, words } from './text.ts';
 import type { BlockedCountry, Config, Lane, RawJob } from './types.ts';
-
-const LANE_ORDER: Lane[] = ['core', 'diploma', 'easy'];
 
 /** Title rules from config.json: per lane, regex alternatives matched as whole words; `excludeTitles` drops a title first. */
 export type LaneRules = Pick<Config, 'lanes' | 'excludeTitles'>;
 
-const compiled = new WeakMap<LaneRules, { lanes: [Lane, RegExp][]; exclude: RegExp }>();
-function compile(rules: LaneRules): { lanes: [Lane, RegExp][]; exclude: RegExp } {
+const compiled = new WeakMap<LaneRules, { lanes: [Lane, RegExp][]; exclude: RegExp | null }>();
+function compile(rules: LaneRules): { lanes: [Lane, RegExp][]; exclude: RegExp | null } {
   let c = compiled.get(rules);
   if (!c) {
     c = {
-      // A lane with no terms is turned off: an empty alternation would match every title.
-      lanes: LANE_ORDER.filter((lane) => rules.lanes[lane].length > 0).map((lane) => [lane, words(rules.lanes[lane].join('|'))]),
-      exclude: words(rules.excludeTitles.join('|')),
+      // A lane with no terms is turned off, and no `excludeTitles` drops nothing: an empty alternation matches nearly every title.
+      lanes: (LANES as Lane[]).filter((lane) => rules.lanes[lane].length > 0).map((lane) => [lane, words(rules.lanes[lane].join('|'))]),
+      exclude: rules.excludeTitles.length ? words(rules.excludeTitles.join('|')) : null,
     };
     compiled.set(rules, c);
   }
@@ -52,7 +51,7 @@ export function laneHint(title: string, rules: LaneRules, extra = ''): Lane | nu
   const { lanes, exclude } = compile(rules);
   const match = (text: string): Lane | undefined => lanes.find(([, re]) => re.test(text))?.[0];
   const t = norm(title);
-  if (exclude.test(t)) return null;
+  if (exclude?.test(t)) return null;
   if (AI_GIG.test(t)) return lanes.some(([lane]) => lane === 'easy') ? 'easy' : null;
   return match(t) ?? match(norm(extra)) ?? null;
 }
@@ -222,9 +221,4 @@ export function screen(job: RawJob, config: FilterConfig, now = Date.now()): { l
   if (!lane) return { skip: 'title' };
   if (lane === 'easy' && needsOtherLanguage(job.title, config.languages)) return { skip: 'language' };
   return { lane, relevance: relevance(job.title, job.description, config.keywords) };
-}
-
-export function prefilter(job: RawJob, config: FilterConfig, now = Date.now()): { lane: Lane; relevance: number } | null {
-  const r = screen(job, config, now);
-  return 'skip' in r ? null : r;
 }

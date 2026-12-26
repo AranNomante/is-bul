@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { escapeRe, norm, words } from './text.ts';
 import type { Contact } from './types.ts';
@@ -244,6 +244,8 @@ export function markdownToPdf(folder: string, name: 'cv' | 'cover-letter', conta
   writeFileSync(css, PRINT_CSS);
   execFileSync(tools.pandoc, [md, '-s', '--metadata', `pagetitle=${name}`, '-H', css, '-o', html], { stdio: 'inherit' });
   const pdf = join(folder, pdfName(contact?.name, name));
+  // The browser says nothing when it cannot replace a PDF that is open elsewhere, and the old one would pass for the new.
+  rmSync(pdf, { force: true });
   execFileSync(tools.browser, ['--headless', '--disable-gpu', '--no-pdf-header-footer', `--print-to-pdf=${pdf}`, html], { stdio: 'ignore' });
   if (!existsSync(pdf)) throw new Error(`The browser wrote no ${pdf}`);
   return { pdf, filled: text, missing, leftovers: leftovers(text) };

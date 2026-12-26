@@ -34,12 +34,13 @@ export const FRESH_POINTS = `CASE WHEN julianday('now') - julianday(coalesce(j.p
 
 /**
  * `list`'s SQL order. `newest` (the default): newest posting first, the higher score first among equal ages. `score`: the
- * highest score first, then the freshest, then remote before on-site.
+ * highest score first, then the freshest, then remote before on-site. Ages are compared by day: by the second, hardly two are equal.
  */
+const DAY = 'substr(posted, 1, 10) DESC';
 export const ORDER = {
-  newest: 'posted DESC, e.score DESC',
-  score: `e.score DESC, posted DESC,
-    CASE e.remote WHEN 'eligible' THEN 0 WHEN 'unclear' THEN 1 WHEN 'onsite_tr' THEN 2 ELSE 3 END`,
+  newest: `${DAY}, e.score DESC, posted DESC`,
+  score: `e.score DESC, ${DAY},
+    CASE e.remote WHEN 'eligible' THEN 0 WHEN 'unclear' THEN 1 WHEN 'onsite_tr' THEN 2 ELSE 3 END, posted DESC`,
 } as const;
 
 const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();

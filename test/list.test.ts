@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openDb } from '../src/db.ts';
-import { FRESH_POINTS, formLabel, listTable, shortSummary } from '../src/list.ts';
+import { FRESH_POINTS, formLabel, listTable, ORDER, shortSummary } from '../src/list.ts';
 
 const row = { id: 'hn:1', source: 'hn', company: 'Acme', title: 'Backend | Platform', url: 'https://acme.example', direct: 1, apply_questions: null, status: 'evaluated', lane: 'core', score: 80, remote: 'eligible', verdict: 'apply', summary: 'Fits.\nNo gaps.', posted: '2026-12-01', age_days: 14 };
 
@@ -45,4 +45,20 @@ test('FRESH_POINTS puts a new posting two keywords ahead and one of its first we
   add.run('undated', 'd', ago(1), null);
   const rows = db.prepare(`SELECT j.id, ${FRESH_POINTS} AS points FROM jobs j ORDER BY j.id`).all().map((r) => [r.id, r.points]);
   assert.deepEqual(rows, [['new', 6], ['old', 0], ['undated', 6], ['week', 3]]);
+});
+
+test('ORDER compares ages by day, so the next rule decides among postings of one day', () => {
+  const db = openDb(':memory:');
+  const add = (id: string, posted: string, score: number, remote: string) => {
+    db.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, first_seen, last_seen, posted_at)
+      VALUES (?, 'hn', 'Acme', 'Backend', 'Remote', 'https://acme.example', '', ?, 'core', 0, '', '', ?)`).run(id, id, posted);
+    db.prepare(`INSERT INTO evaluations (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at) VALUES (?, 'core', ?, ?, '', '[]', 'apply', 's', '')`).run(id, score, remote);
+  };
+  add('weak', '2026-12-02T10:00:05.000Z', 40, 'eligible');
+  add('strong', '2026-12-02T10:00:00.000Z', 90, 'eligible');
+  add('onsite', '2026-12-02T10:00:01.000Z', 90, 'onsite_tr');
+  add('older', '2026-12-01T10:00:00.000Z', 95, 'eligible');
+  const by = (order: string) => db.prepare(`SELECT j.id, COALESCE(j.posted_at, j.first_seen) AS posted FROM jobs j JOIN evaluations e ON e.job_id = j.id ORDER BY ${order}`).all().map((r) => r.id);
+  assert.deepEqual(by(ORDER.newest), ['onsite', 'strong', 'weak', 'older']);
+  assert.deepEqual(by(ORDER.score), ['older', 'strong', 'onsite', 'weak']);
 });

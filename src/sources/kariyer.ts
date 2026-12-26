@@ -1,9 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { openDb } from '../db.ts';
-import { keepLocation, laneHint, onsiteElsewhere, ownCities } from '../filter.ts';
+import { openDb, twinLookup } from '../db.ts';
+import { LANES } from '../evals.ts';
+import { laneHint, screen } from '../filter.ts';
 import { getText } from '../http.ts';
-import { decodeEntities, htmlToText, norm } from '../text.ts';
-import type { Config, Lane, RawJob } from '../types.ts';
+import { decodeEntities, dedupeKey, htmlToText, norm } from '../text.ts';
+import type { Config, RawJob } from '../types.ts';
 
 const BASE = 'https://www.kariyer.net';
 
@@ -22,7 +23,6 @@ const REQUEST_BUDGET = 70;
 const MAX_LIST_PAGES = 40;
 const DISALLOWED = /\/filtre|[?&](ckw|v)=/;
 const PAUSE_MS = 3000;
-const LANE_ORDER: Lane[] = ['core', 'diploma', 'easy'];
 
 export interface KariyerCard {
   id: string;
@@ -140,20 +140,21 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
   if (!cards.size) throw new Error('kariyer.net: no job cards on any search page (layout changed, or blocked)');
 
   const jobs = [...cards.values()].map((c) => toRawJob(c));
-  // Lists carry no description, so fetch details for new postings the pre-filter would keep (on-site in a city the owner
-  // does not accept is not one), then for stored
-  // postings that still have card text only (fetch fills those in); core lane first, then remote or in the home city.
+  // Lists carry no description, so fetch details for new postings the pre-filter would keep and no stored posting repeats,
+  // then for stored postings that still have card text only (fetch fills those in); core lane first, then remote or in the home city.
   // A stored description without a blank line is card text only: toRawJob adds the detail after one.
   const db = openDb();
   const rows = db.prepare("SELECT id, description, status FROM jobs WHERE source = 'kariyer'").all() as { id: string; description: string; status: string }[];
+  const twinOf = twinLookup(db);
+  const known = new Set(jobs.filter((j) => twinOf(dedupeKey(j.company, j.title))));
   db.close();
   const stored = new Map(rows.map((r) => [r.id, !r.description.includes('\n\n') && !['skipped', 'rejected', 'closed'].includes(r.status)]));
   const stub = (j: RawJob): boolean | undefined => stored.get(`kariyer:${j.externalId}`);
   const home = norm(config.homeCity);
   const rank = (j: RawJob): number =>
-    (stub(j) ? 10 : 0) + LANE_ORDER.indexOf(laneHint(j.title, config) as Lane) * 2 + (j.remote || norm(j.location).includes(home) ? 0 : 1);
+    (stub(j) ? 10 : 0) + LANES.indexOf(laneHint(j.title, config) as string) * 2 + (j.remote || norm(j.location).includes(home) ? 0 : 1);
   const wanted = jobs
-    .filter((j) => keepLocation(j.location, j.remote, ownCities(config)) && !onsiteElsewhere(j, config.onsiteCities) && laneHint(j.title, config) && stub(j) !== false)
+    .filter((j) => 'lane' in screen(j, config) && (stub(j) ?? !known.has(j)))
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, refused ? 0 : REQUEST_BUDGET - requests);
   for (const job of wanted) {

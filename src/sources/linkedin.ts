@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { openDb } from '../db.ts';
-import { keepLocation, laneHint, ownCities } from '../filter.ts';
+import { openDb, twinLookup } from '../db.ts';
+import { LANES } from '../evals.ts';
+import { laneHint, screen } from '../filter.ts';
 import { getText } from '../http.ts';
-import { decodeEntities, htmlToText, toIso } from '../text.ts';
+import { decodeEntities, dedupeKey, htmlToText, toIso } from '../text.ts';
 import type { Config, LinkedinSearch, RawJob } from '../types.ts';
 
 const BASE = 'https://www.linkedin.com';
@@ -110,6 +111,12 @@ export async function fetchLinkedin(config: Config): Promise<RawJob[]> {
   if (!jobs.size) return [];
   const db = openDb();
   const stored = new Set((db.prepare("SELECT id FROM jobs WHERE source = 'linkedin' AND description != ''").all() as { id: string }[]).map((r) => r.id));
+  const twinOf = twinLookup(db);
+  for (const j of jobs.values()) {
+    const id = `linkedin:${j.externalId}`;
+    // The same role stored from another source or city: its text is there already.
+    if ((twinOf(dedupeKey(j.company, j.title))?.id ?? id) !== id) stored.add(id);
+  }
   db.close();
   // Only postings with their text are returned: a card alone would be triaged on its title, then again once the text
   // comes. Cards left without text this run come back in a later search. Stored ones are returned to mark them seen.
@@ -118,10 +125,10 @@ export async function fetchLinkedin(config: Config): Promise<RawJob[]> {
   if (refused) return withText();
 
   // Cards carry no description: fetch it for new postings the pre-filter would keep, core lane first.
-  const order = ['core', 'diploma', 'easy'];
+  const lane = (j: RawJob): number => LANES.indexOf(laneHint(j.title, config) as string);
   const wanted = [...jobs.values()]
-    .filter((j) => !stored.has(`linkedin:${j.externalId}`) && keepLocation(j.location, j.remote, ownCities(config)) && laneHint(j.title, config))
-    .sort((a, b) => order.indexOf(laneHint(a.title, config) as string) - order.indexOf(laneHint(b.title, config) as string))
+    .filter((j) => !stored.has(`linkedin:${j.externalId}`) && 'lane' in screen(j, config))
+    .sort((a, b) => lane(a) - lane(b))
     .slice(0, MAX_DETAILS);
   for (const job of wanted) {
     await sleep(PAUSE_MS);

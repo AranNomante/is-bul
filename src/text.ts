@@ -113,9 +113,12 @@ export function slug(s: string): string {
 
 const COMPANY_SUFFIX = /[,.]?\s+(inc|llc|ltd|limited|gmbh|corp|corporation|plc|b\.?v|s\.?a|srl|ab|oy|a\.?ş)\.?$/i;
 
+// `slug` drops the signs that tell C, C++ and C# apart.
+const LANGUAGE_SIGNS: [RegExp, string][] = [[/\bc\+\+/gi, 'c plus plus'], [/\b([cf])#/gi, '$1 sharp']];
+
 /** The same company and title from two sources count as one posting. */
 export const dedupeKey = (company: string, title: string): string =>
-  `${slug(company.trim().replace(COMPANY_SUFFIX, ''))}:${slug(title)}`;
+  `${slug(company.trim().replace(COMPANY_SUFFIX, ''))}:${slug(LANGUAGE_SIGNS.reduce((t, [re, name]) => t.replace(re, name), title))}`;
 
 /** Adds a city to a stored location list ("; " separated) unless it is there already, ignoring case. */
 export function mergeLocations(stored: string, incoming: string): string {

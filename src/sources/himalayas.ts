@@ -23,7 +23,7 @@ interface HimalayasJob {
 // Searches from config.json's `himalayasQueries`, at most MAX_QUERIES, newest first, read page by page until a page is
 // short or holds only postings past the pre-filter's age limit, at most MAX_PAGES (keyless calls share one public
 // allowance; search results are cached for up to an hour). The board has over 100,000 postings, so it is searched
-// rather than read whole.
+// rather than read whole. The first request that fails ends the run; the postings read so far are kept.
 const MAX_QUERIES = 12;
 const MAX_PAGES = 5;
 const PAGE_SIZE = 20;
@@ -39,12 +39,17 @@ function location(countries: string[]): string {
 // Terms: apply through applicationLink unchanged, name Himalayas as the source, pass the jobs on to no other board.
 export async function fetchHimalayas(config: Config): Promise<RawJob[]> {
   const jobs = new Map<string, HimalayasJob>();
-  for (const q of config.himalayasQueries.slice(0, MAX_QUERIES)) {
+  search: for (const q of config.himalayasQueries.slice(0, MAX_QUERIES)) {
     for (let page = 1; page <= MAX_PAGES; page++) {
       // country=TR keeps postings open to Turkey, worldwide ones included.
-      const data = await getJson<{ jobs: HimalayasJob[] }>(
-        `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=TR&sort=recent&page=${page}`,
-      );
+      let data: { jobs: HimalayasJob[] };
+      try {
+        data = await getJson(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=TR&sort=recent&page=${page}`);
+      } catch (e) {
+        if (!jobs.size) throw e;
+        console.warn(`himalayas: "${q}" page ${page} failed (${(e as Error).message}); no more requests this run`);
+        break search;
+      }
       for (const j of data.jobs) jobs.set(j.guid, j);
       if (data.jobs.length < PAGE_SIZE) break;
       // Sorted newest first: once a whole page is too old, the next ones are too.
