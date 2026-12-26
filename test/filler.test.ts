@@ -101,6 +101,7 @@ test('postingFor finds a posting by its own page or its form, and nothing else',
   assert.equal(id('https://job-boards.greenhouse.io/acme/jobs/45#app'), 'b');
   assert.equal(id('https://www.acme.test/careers/?gh_jid=45&x=1'), 'b');
   assert.equal(id('https://acme.test/careers?gh_jid=46'), undefined);
+  assert.equal(id('https://job-boards.greenhouse.io/embed/job_app?for=acme&token=45'), 'b');
   assert.equal(id('https://acme.test/login'), undefined);
 });
 

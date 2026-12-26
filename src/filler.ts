@@ -34,6 +34,10 @@ export function fillerContact(contact: Contact, homeCity: string) {
   };
 }
 
+// Company sites show a Greenhouse form in a frame the extension cannot reach; its embed address is the form alone.
+const embedded = (url: string): string =>
+  url.replace(/^https:\/\/(?:job-)?boards((?:\.eu)?)\.greenhouse\.io\/([^/?#]+)\/jobs\/(\d+).*$/, 'https://job-boards$1.greenhouse.io/embed/job_app?for=$2&token=$3');
+
 /**
  * Writes the extension with its data into `dir`: the files of `src/filler/`, `data.json` and the PDFs of every posting whose folder
  * holds a CV PDF. Everything in it stays on this machine; `dir` is under `out/`, which is gitignored.
@@ -55,7 +59,7 @@ export function writeFiller(dir: string, prepared: { job: SheetJob; folder: stri
     if (!cv) continue;
     const form = join(folder, 'form.md');
     const { url, answers } = existsSync(form) ? formAnswers(readFileSync(form, 'utf8'), contact) : { url: undefined, answers: [] };
-    const urls = [url ?? formPage(job.apply_url || job.url), job.apply_url, job.url].filter((u): u is string => !!u && /^https?:/.test(u));
+    const urls = [embedded(url ?? formPage(job.apply_url || job.url)), job.apply_url, job.url].filter((u): u is string => !!u && /^https?:/.test(u));
     if (urls.length) postings.push({ id: job.id, name: `${job.company} - ${job.title}`, urls, answers, files: { cv, letter: attach('cover-letter') } });
   }
   writeFileSync(join(dir, 'data.json'), JSON.stringify({ contact: fillerContact(contact, homeCity), postings }, null, 1));
