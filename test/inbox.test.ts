@@ -109,3 +109,13 @@ test('appliedPostings lists applied and interview postings with dates, hints and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('appliedPostings takes the host of the posting on its employer\'s site when it is known', () => {
+  const db = openDb(':memory:');
+  db.exec(`INSERT INTO jobs (id, source, company, title, location, url, apply_url, description, dedupe_key, lane_hint, relevance, status, first_seen, last_seen, applied_at)
+    VALUES ('freehire:x', 'freehire', 'Acme', 'Engineer', '', 'https://freehire.me/jobs/x', 'https://careers.acme.io/jobs/1', '', 'k', 'core', 0, 'applied', '', '', '2026-12-01T12:00:00.000Z')`);
+  const [row] = appliedPostings(db, () => 'none');
+  assert.equal(row?.host, 'careers.acme.io');
+  assert.deepEqual(row?.domains, ['acme.io']);
+  db.close();
+});

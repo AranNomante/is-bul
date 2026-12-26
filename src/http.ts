@@ -39,6 +39,9 @@ export async function request(url: string, accept: string, wait: (ms: number) =>
 /** `cause` is the status, so `fetch` can tell a refusal (403) from other failures. */
 const failure = (res: Response, url: string): Error => new Error(`HTTP ${res.status} from ${new URL(url).host}`, { cause: res.status });
 
+/** The site turned down this one request (a search it cannot read, say), so the next may still work. */
+export const badRequest = (e: unknown): boolean => [400, 404, 422].includes((e as Error).cause as number);
+
 export async function getJson<T>(url: string): Promise<T> {
   const res = await request(url, 'application/json');
   if (!res.ok) throw failure(res, url);

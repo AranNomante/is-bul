@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { outdated } from './pdf.ts';
 import type { Contact } from './types.ts';
 
 /** A stored posting, for the lines on where to apply. */
@@ -22,14 +23,14 @@ export function claimsNoLetter(folder: string): boolean {
   return has('cv.md') && !has('cover-letter.md') && !has('answers.md') && !basename(folder).startsWith('general');
 }
 
-/**
- * What the owner needs to apply, from the files in a tailored folder, so a skill shows it without reading each file: where
- * to apply, the files to upload, edit and read as Markdown links (`rel` is the folder's path from the repository root),
- * missing PDFs, email.txt, form.md and the "check before sending" part of notes.md. Reads only; `pdf` makes missing files.
- */
 /** The line naming the form's own page, when /tailor or /apply named it ("Form: <url>", "Form adresi: <url>"). */
 const FORM_URL = /^[^\n]*\bform\b[^\n:]{0,20}:[*_\s]*<?(https?:\/\/[^\s>)*]+)/im;
 
+/**
+ * What the owner needs to apply, from the files in a tailored folder, so a skill shows it without reading each file: where
+ * to apply, the files to upload, edit and read as Markdown links (`rel` is the folder's path from the repository root),
+ * PDFs missing or older than their Markdown, email.txt, form.md and the "check before sending" part of notes.md. Reads only; `pdf` makes missing files.
+ */
 export function applySheet(folder: string, rel: string, job?: SheetJob): string[] {
   const files = readdirSync(folder).sort();
   const has = (f: string) => files.includes(f);
@@ -43,21 +44,24 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
   if (job && applyAt !== job.url) lines.push(`Found on: ${job.url}`);
   if (formUrl && formUrl !== applyAt) lines.push(`Form: ${formUrl}`);
   lines.push(`Folder: [${rel}/](${rel}/)`);
-  const pdfs = files.filter((f) => f.endsWith('.pdf'));
+  const CV = /(^|-)cv\.pdf$/i;
+  const LETTER = /cover-letter\.pdf$/i;
+  const pdfs = files.filter((f) => f.endsWith('.pdf') && !(CV.test(f) && outdated(folder, 'cv.md', f)) && !(LETTER.test(f) && outdated(folder, 'cover-letter.md', f)));
+  const oldEmail = outdated(folder, 'email.md', 'email.txt');
   const groups: [string, string[]][] = [
     ['Upload', pdfs],
     ['To edit', ['cv.md', 'cover-letter.md', 'email.md'].filter(has)],
-    ['To read', ['form.md', 'answers.md', 'notes.md', 'email.txt'].filter(has)],
+    ['To read', ['form.md', 'answers.md', 'notes.md', ...(oldEmail ? [] : ['email.txt'])].filter(has)],
   ];
   for (const [label, names] of groups) if (names.length) lines.push(`${label}: ${links(names)}`);
   const missing = [
-    has('cv.md') && !pdfs.some((f) => /(^|-)cv\.pdf$/i.test(f)) && 'the CV PDF',
-    has('cover-letter.md') && !pdfs.some((f) => /cover-letter\.pdf$/i.test(f)) && 'the cover letter PDF',
-    has('email.md') && !has('email.txt') && 'email.txt',
+    has('cv.md') && !pdfs.some((f) => CV.test(f)) && 'the CV PDF',
+    has('cover-letter.md') && !pdfs.some((f) => LETTER.test(f)) && 'the cover letter PDF',
+    oldEmail && 'email.txt',
   ].filter(Boolean);
-  if (missing.length) lines.push(`Missing: ${missing.join(', ')}; make them with node src/cli.ts pdf ${job?.id ?? rel}`);
+  if (missing.length) lines.push(`Missing or out of date: ${missing.join(', ')}; make them with node src/cli.ts pdf ${job?.id ?? rel}`);
   if (claimsNoLetter(folder)) lines.push('No cover letter: the form does not ask for one');
-  const email = read('email.txt');
+  const email = oldEmail ? '' : read('email.txt');
   if (email) lines.push('', '--- email.txt, to send from your own mail', email);
   if (form) lines.push('', '--- form.md', form);
   // With form.md, the answers written for this very form come first and are enough.
@@ -144,16 +148,16 @@ export function sheetFiles(folder: string, rel: string, job?: SheetJob, contact:
   };
   const top = (lines: string[]) => lines.slice(0, lines.indexOf('') === -1 ? lines.length : lines.indexOf(''));
   const head = top(applySheet(folder, rel, job));
-  // Links relative to sheet.md; the Missing line keeps its command, which runs from the repository root.
-  const missing = head.find((l) => l.startsWith('Missing:'));
+  // Links relative to sheet.md; the line on missing files keeps its command, which runs from the repository root.
+  const missing = head.find((l) => l.startsWith('Missing'));
   const where = top(applySheet(folder, '.', job))
     .filter((l) => !/^(Folder|Found on|To edit|To read|No cover letter)\b/.test(l))
-    .map((l) => (l.startsWith('Missing:') && missing ? missing : l));
+    .map((l) => (l.startsWith('Missing') && missing ? missing : l));
   const form = read('form.md');
   const parts = answerParts(pasteReady(form, contact));
   const links = [contact.linkedin && `LinkedIn: ${contact.linkedin}`, contact.github && `GitHub: ${contact.github}`].filter(Boolean);
   const answers = form ? parts.map((p) => p.trim()).join('\n\n') : formRead ? '' : pasteReady(read('answers.md'), contact);
-  const email = read('email.txt');
+  const email = outdated(folder, 'email.md', 'email.txt') ? '' : read('email.txt');
   const body = [email && `## Email, to send from your own mail\n${email}`, answers || (formRead && ['Nothing to answer beyond the usual fields.', ...links].join('\n'))];
   const markdown = `${[where.join('\n'), ...body.filter(Boolean)].join('\n\n')}\n`;
 

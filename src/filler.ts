@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { pdfName } from './pdf.ts';
+import { outdated, pdfName } from './pdf.ts';
 import { formAnswers, type SheetJob } from './sheet.ts';
 import { formPage } from './sources/forms.ts';
 import type { Contact } from './types.ts';
@@ -40,13 +40,14 @@ const embedded = (url: string): string =>
 
 /**
  * Writes the extension with its data into `dir`: the files of `src/filler/`, `data.json` and the PDFs of every posting whose folder
- * holds a CV PDF. Everything in it stays on this machine; `dir` is under `out/`, which is gitignored.
+ * holds a CV PDF, unless its CV or cover letter changed since its PDF was made. Everything in it stays on this machine; `dir` is under `out/`, which is gitignored.
  */
 export function writeFiller(dir: string, prepared: { job: SheetJob; folder: string }[], contact: Contact, homeCity: string): FillerPosting[] {
   cpSync(join(import.meta.dirname, 'filler'), dir, { recursive: true });
   rmSync(join(dir, 'files'), { recursive: true, force: true });
   const postings: FillerPosting[] = [];
   for (const { job, folder } of prepared) {
+    if ((['cv', 'cover-letter'] as const).some((kind) => outdated(folder, `${kind}.md`, pdfName(contact.name, kind)))) continue;
     const attach = (kind: 'cv' | 'cover-letter') => {
       const name = pdfName(contact.name, kind);
       if (!existsSync(join(folder, name))) return undefined;

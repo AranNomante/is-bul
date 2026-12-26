@@ -1,4 +1,4 @@
-import { getJson } from '../http.ts';
+import { badRequest, getJson } from '../http.ts';
 import { htmlToText, toIso } from '../text.ts';
 import type { Config, RawJob } from '../types.ts';
 
@@ -124,12 +124,13 @@ export function morePages(got: number, page: number, total?: number): boolean {
 // Terms: without an API plan, for personal and non-commercial use; robots.txt disallows /api/v1/go/, never requested.
 export async function fetchFreehire(config: Config): Promise<RawJob[]> {
   const jobs = new Map<string, RawJob>();
-  // The first request that fails ends the run, in every scope; the postings read so far are kept.
+  // A search the site turns down is left out; any other failure ends the run, in every scope. The postings read so far are kept.
   let failed: Error | undefined;
+  let stopped = false;
   const search = async (scope: Record<string, string>): Promise<void> => {
     for (const q of (config.freehireSearches ?? []).slice(0, MAX_QUERIES)) {
       for (let page = 0; page < MAX_PAGES; page++) {
-        if (failed) return;
+        if (stopped) return;
         const params = new URLSearchParams({
           q,
           ...scope,
@@ -142,8 +143,10 @@ export async function fetchFreehire(config: Config): Promise<RawJob[]> {
         try {
           res = await getJson(`${BASE}/api/v1/agent/jobs/search?${params}`);
         } catch (e) {
-          failed ??= e as Error;
-          return;
+          if (!stopped) failed = e as Error;
+          stopped ||= !badRequest(e);
+          console.warn(`freehire: "${q}" failed (${(e as Error).message}); ${stopped ? 'no more requests this run' : 'search left out'}`);
+          break;
         }
         const data = res.data ?? [];
         for (const j of data) if (!jobs.has(j.public_slug)) jobs.set(j.public_slug, toRawJob(j));
@@ -154,6 +157,5 @@ export async function fetchFreehire(config: Config): Promise<RawJob[]> {
   // Side by side, the scopes of 12 queries send about 220 requests in all, under the 300 a minute keyless use allows.
   await Promise.all(SCOPES.map(search));
   if (failed && !jobs.size) throw failed;
-  if (failed) console.warn(`freehire: a search failed (${failed.message}); no more requests this run`);
   return [...jobs.values()];
 }

@@ -164,16 +164,22 @@ export function hasAiInterview(description: string): boolean {
 const ABROAD = String.raw`(?:the )?(?:eu|e\.u\.|european union|eea|uk|u\.k\.|united kingdom|us|u\.s\.|usa|united states|canada|germany|poland|france|spain|portugal|italy|netherlands|ireland|switzerland|romania|australia|india|israel|brazil|greece|denmark|sweden|norway|finland|austria|belgium|czechia|czech republic|hungary|bulgaria|ukraine|serbia|croatia|estonia|latvia|lithuania)`;
 // A demand for the right to work, residence or citizenship there. Of 43 stored postings it matched, triage had rated none eligible
 // (of 380 eligible ones, 2026-12-17).
-const FOREIGN_PERMIT = words(
+const FOREIGN_PERMIT = new RegExp(words(
   String.raw`(?:authori[sz]ed|eligible|permitted|entitled|right|authori[sz]ation|permit|eligibility) to work in ${ABROAD}|${ABROAD} (?:work (?:permit|authori[sz]ation|visa)|citizen(?:ship)?|residency|residence|passport)|(?:must|should|need to|required to|are you) (?:be |currently )*(?:based|located|resid(?:e|ing)|living|live) in ${ABROAD}(?! ?(?:time|or (?:europe|emea|turkey)))`,
-);
+), 'gu');
 const NEGATED = /(?:\b(?:no|not|without)|n['’]t)\b[^.;?!]{0,25}$/;
 
 /** Whether a posting or a form question asks for the right to work, residence or citizenship in a country other than Turkey. */
 export function needsForeignPermit(text: string): boolean {
-  const t = norm(text).replace(/\s+/g, ' ');
-  const at = t.search(FOREIGN_PERMIT);
-  return at >= 0 && !NEGATED.test(t.slice(0, at));
+  // A new line ends a sentence too: a heading or a list item often has no full stop.
+  const t = norm(text).replace(/\s*\n\s*/g, '. ').replace(/\s+/g, ' ');
+  let waived = -1;
+  for (const m of t.matchAll(FOREIGN_PERMIT)) {
+    // A "no" holds for the rest of its sentence: "no US work permit or EU citizenship needed".
+    if (!NEGATED.test(t.slice(0, m.index)) && (waived < 0 || /[.;?!] /.test(t.slice(waived, m.index)))) return true;
+    waived = m.index + m[0].length;
+  }
+  return false;
 }
 
 /** Whether the location names a country on `blockedCountries`, or one of its aliases, as whole words. */

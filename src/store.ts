@@ -91,8 +91,10 @@ export function logFetch(db: DatabaseSync, sourceKey: string, ts: string): void 
 export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, jobs: RawJob[], ts: string): number {
   const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
   // The same role in another source, or in another city of the same source, is one row that lists the cities.
-  const twinOf = twinLookup(db);
-  const addCity = db.prepare('UPDATE jobs SET location = ? WHERE id = ?');
+  const twinOf = twinLookup(db, Date.parse(ts));
+  // The row is remote when one of its postings is, and on-site only when all are.
+  const addCity = db.prepare(`UPDATE jobs SET location = ?1,
+    remote = CASE WHEN remote = 1 OR ?2 = 1 THEN 1 WHEN remote = 0 AND ?2 = 0 THEN 0 END WHERE id = ?3`);
   const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
   // Never on a Himalayas posting (its API terms), nor over a link the owner gave.
   const addLink = db.prepare(`UPDATE jobs SET apply_url = ?, apply_questions = ?
@@ -100,6 +102,12 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
   // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
   const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ?, flags = ? WHERE id = ?');
   const dropEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
+  const fill = (job: RawJob, status: string, id: string, flags: string[]): void => {
+    // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
+    const retriage = status === 'new' || status === 'evaluated';
+    if (retriage) dropEval.run(id);
+    fillIn.run(job.description, job.postedAt, retriage ? 'new' : status, flags.join('; '), id);
+  };
   const insert = db.prepare(`INSERT INTO jobs
     (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen, flags,
       apply_url, apply_questions)
@@ -114,24 +122,24 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
     for (const raw of jobs) {
       // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
       const { job, flags } = guard(raw);
+      const id = `${job.source}:${job.externalId}`;
+      const old = stored.get(id) as { description: string; status: string } | undefined;
+      // Only a description that extends the stored one counts as filled in, not an edited one.
+      const longer = old !== undefined && job.description.length > old.description.length && job.description.startsWith(old.description);
       const pf = screen(job, config);
       if ('skip' in pf) {
         skipped[pf.skip] = (skipped[pf.skip] ?? 0) + 1;
+        // A stored posting still gets the full text that rules it out, so `removeDropped` can delete it.
+        if (longer) fill(job, old.status, id, flags);
         continue;
       }
       kept++;
-      const id = `${job.source}:${job.externalId}`;
-      const old = stored.get(id) as { description: string; status: string } | undefined;
       const page = job.applyUrl ?? (EMPLOYER_PAGES.includes(job.source) ? job.url : null);
       if (old) {
         touch.run(ts, id);
         if (page) addLink.run(page, job.applyQuestions ?? null, id);
-        // Only a description that extends the stored one counts as filled in, not an edited one.
-        if (job.description.length > old.description.length && job.description.startsWith(old.description)) {
-          // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
-          const retriage = old.status === 'new' || old.status === 'evaluated';
-          if (retriage) dropEval.run(id);
-          fillIn.run(job.description, job.postedAt, retriage ? 'new' : old.status, flags.join('; '), id);
+        if (longer) {
+          fill(job, old.status, id, flags);
           filled++;
         }
         continue;
@@ -141,8 +149,12 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
       if (twin) {
         touch.run(ts, twin.id);
         if (page) addLink.run(page, job.applyQuestions ?? null, twin.id);
-        const cities = mergeLocations(twin.location, job.location);
-        if (cities !== twin.location) addCity.run(cities, twin.id);
+        addCity.run(mergeLocations(twin.location, job.location), job.remote === null ? null : Number(job.remote), twin.id);
+        // A web search stored only the result's snippet: the posting's own text takes its place.
+        const { description, status } = stored.get(twin.id) as { description: string; status: string };
+        if (twin.id.startsWith('websearch:') && job.source !== 'websearch' && job.description.length > description.length) {
+          fill(job, status, twin.id, flags);
+        }
         duplicates++;
         continue;
       }

@@ -29,9 +29,22 @@ export interface Hidden {
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 export const COMMENT = /<!--([\s\S]*?)-->/g;
-export const OPEN_TAG = /<([a-z][a-z0-9]*)\b([^>]*)>/gi;
+// What follows a tag's name, up to its ">"; one inside a quoted value does not end the tag.
+const QUOTED = String.raw`=\s*(?:"[^"]*"|'[^']*')`;
+export const ATTRS = String.raw`(?:[^>=]|${QUOTED}|(?!${QUOTED})=)*`;
+export const OPEN_TAG = new RegExp(String.raw`<([a-z][a-z0-9]*)\b(${ATTRS})>`, 'gi');
 // Elements whose content is text no page shows. Text left loose in a head does show: browsers move it into the body.
-export const RAW_TEXT = /<(script|style|title|template)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+export const RAW_TEXT = new RegExp(String.raw`<(script|style|title|template)\b${ATTRS}>([\s\S]*?)<\/\1\s*>`, 'gi');
+export const LIST_ITEM = new RegExp(String.raw`<li\b${ATTRS}>`, 'gi');
+const BLOCK = new RegExp(String.raw`<(?:p|div|tr|h[1-6]|ol|ul|table|blockquote|hr)\b${ATTRS}>`, 'gi');
+export const ANY_TAG = new RegExp(`<(?!>)${ATTRS}>`, 'g');
+
+/** A tag's attributes in their order, names in lowercase, values with or without quotes and decoded. */
+export const attributes = (attrs: string): [string, string][] =>
+  [...attrs.matchAll(/([^\s=>"'/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)].map((m) => [(m[1] as string).toLowerCase(), decodeEntities(m[2] ?? m[3] ?? m[4] ?? '')]);
+
+/** An attribute's value, or undefined; of two with one name a browser reads the first. */
+export const attribute = (attrs: string, name: string): string | undefined => attributes(attrs).find(([n]) => n === name)?.[1];
 
 /** HTML as plain text, without comments and the content of script, style, title and template elements. */
 export function htmlText(html: string): string {
@@ -40,10 +53,10 @@ export function htmlText(html: string): string {
       .replace(COMMENT, '')
       .replace(RAW_TEXT, '')
       .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<li\b[^>]*>/gi, '\n- ')
-      .replace(/<(p|div|tr|h[1-6]|ol|ul|table|blockquote|hr)\b[^>]*>/gi, '\n')
+      .replace(LIST_ITEM, '\n- ')
+      .replace(BLOCK, '\n')
       .replace(/<\/(p|div|h[1-6]|ul|ol|li|tr|table|section|article|blockquote|pre)>/gi, '\n')
-      .replace(/<[^>]+>/g, ''),
+      .replace(ANY_TAG, ''),
   )
     .replace(/[ \t ]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
@@ -53,10 +66,8 @@ export function htmlText(html: string): string {
 
 /** Why an element's attributes hide it from the reader, or null. */
 function hidingReason(attrs: string): string | null {
-  // The attribute itself, not the word inside another attribute's value (class="a hidden b").
-  if (/\shidden(?=[\s>=/]|$)/i.test(attrs.replace(/"[^"]*"|'[^']*'/g, '""'))) return 'hidden attribute';
-  const m = attrs.match(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
-  const style = (m?.[1] ?? m?.[2] ?? '').toLowerCase();
+  if (attribute(attrs, 'hidden') !== undefined) return 'hidden attribute';
+  const style = (attribute(attrs, 'style') ?? '').toLowerCase();
   if (/display\s*:\s*none/.test(style)) return 'display:none';
   if (/visibility\s*:\s*hidden/.test(style)) return 'visibility:hidden';
   if (/(?:^|[;\s])opacity\s*:\s*0*(?:\.0*)?\s*(?:[;!]|$)/.test(style)) return 'opacity 0';
@@ -65,7 +76,7 @@ function hidingReason(attrs: string): string | null {
   if (/mso-hide\s*:\s*all/.test(style)) return 'mso-hide';
   if (/max-height\s*:\s*0(?:px)?\s*(?:[;!]|$)/.test(style)) return 'max-height 0';
   if (/(?:left|top|text-indent)\s*:\s*-\d{3,}/.test(style)) return 'off screen';
-  const fontColor = attrs.match(/\scolor\s*=\s*["']?\s*(#?\w+)/i)?.[1]?.toLowerCase();
+  const fontColor = attribute(attrs, 'color')?.trim().toLowerCase();
   const white =
     /(?:^|[;\s])color\s*:\s*(?:#fff(?:fff)?\b|white\b|rgba?\(\s*255\s*,\s*255\s*,\s*255)/.test(style) ||
     fontColor === '#fff' ||
@@ -76,16 +87,25 @@ function hidingReason(attrs: string): string | null {
   return null;
 }
 
+// A browser takes no notice of the "/" in <div/>: what follows is inside it. In SVG and Office's own tags it does end the element.
+const NEVER_EMPTY = /^(?:a|b|i|u|em|strong|small|font|span|div|p|section|article|center|table|tbody|tr|td|th|ul|ol|li|h[1-6]|pre|blockquote)$/;
+const isEmpty = (tag: string, name: string): boolean => tag.endsWith('/>') && !NEVER_EMPTY.test(name);
+
 /** Where the element opened before `from` ends: after its matching closing tag, or at the end of the HTML. */
 function elementEnd(html: string, tag: string, from: number): number {
-  const re = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi');
+  if (tag === 'p') {
+    // A paragraph may go without its closing tag: the next block ends it.
+    const at = html.slice(from).search(/<\/p\s*>|<\/?(?:p|div|section|article|center|table|td|th|ul|ol|li|h[1-6]|pre|blockquote|hr|body)\b/i);
+    return at < 0 ? html.length : from + at;
+  }
+  const re = new RegExp(String.raw`<(/?)${tag}\b${ATTRS}>`, 'gi');
   re.lastIndex = from;
   let depth = 1;
   for (let m = re.exec(html); m; m = re.exec(html)) {
     if (m[1]) {
       depth--;
       if (depth === 0) return m.index + m[0].length;
-    } else if (!m[0].endsWith('/>')) depth++;
+    } else if (!isEmpty(m[0], tag)) depth++;
   }
   return html.length;
 }
@@ -100,7 +120,7 @@ function hiddenElements(html: string): Hidden[] {
   const tags = new RegExp(OPEN_TAG.source, 'gi');
   for (let m = tags.exec(src); m; m = tags.exec(src)) {
     const name = (m[1] as string).toLowerCase();
-    if (VOID.has(name) || name === 'script' || name === 'style' || m[0].endsWith('/>')) continue;
+    if (VOID.has(name) || name === 'script' || name === 'style' || isEmpty(m[0], name)) continue;
     const why = hidingReason(m[2] as string);
     if (!why) continue;
     const end = elementEnd(src, name, m.index + m[0].length);

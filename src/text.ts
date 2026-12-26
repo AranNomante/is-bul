@@ -1,6 +1,8 @@
-import { decodeEntities, stripHidden } from './html.ts';
+import { ANY_TAG, ATTRS, decodeEntities, LIST_ITEM, stripHidden } from './html.ts';
 
 export { decodeEntities };
+
+const PARAGRAPH = new RegExp(String.raw`<p\b${ATTRS}>`, 'gi');
 
 /**
  * Plain text from posting HTML, including Greenhouse's entity-escaped HTML. What a reader of the page does not see
@@ -9,12 +11,12 @@ export { decodeEntities };
  */
 export function htmlToText(html: string): string {
   const s = stripHidden(/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html)
-    .replace(/<(script|style|template)\b[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<p\b[^>]*>/gi, '\n\n')
+    .replace(LIST_ITEM, '\n- ')
+    .replace(PARAGRAPH, '\n\n')
     .replace(/<\/(p|div|h[1-6]|ul|ol|tr|table|section|article|blockquote|pre)>/gi, '\n')
-    .replace(/<[^>]+>/g, '');
+    .replace(ANY_TAG, '');
   return decodeEntities(s)
     .replace(/[ \t ]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')

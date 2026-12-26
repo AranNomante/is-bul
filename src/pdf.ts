@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { escapeRe, norm, words } from './text.ts';
 import type { Contact } from './types.ts';
@@ -85,14 +85,17 @@ function inOrder(items: string[], haystack: string): { missing: string[]; outOfO
 const quoted = (xs: string[]): string => xs.map((x) => `"${x}"`).join(', ');
 
 /** Spellings of one tool that an ATS keyword match should count as the same; hyphens, spaces and dots between parts are handled below. */
-const ALIASES = [['postgres', 'postgresql'], ['kubernetes', 'k8s'], ['golang', 'go']];
+const ALIASES = [['postgres', 'postgresql'], ['kubernetes', 'k8s']];
+// Go the language, not the verb: with its capital ("Go to market" and "Go live" left out), or between commas or slashes.
+const GO = /\bG[oO]\b(?![- ](?:to|live|for|the|on|from|where|into|through|above|beyond|ahead|further|deep|big|global)\b)|(?<=[,/(] ?)go(?= ?[,/)])/g;
+const nameGo = (s: string): string => s.replace(GO, 'golang');
 
 /**
  * The term as a pattern: "full-stack" also matches "fullstack" and "full stack", "fullstack" matches the other two (a one-word
  * term of 6 letters or more may be split anywhere; shorter ones would match too much), and an alias matches its other spellings.
  */
 function termPattern(term: string): string {
-  const t = flat(term);
+  const t = flat(term) === 'go' ? 'golang' : flat(term);
   const spellings = ALIASES.find((group) => group.includes(t)) ?? [t];
   const sep = '[-\\s.]?';
   return spellings
@@ -113,8 +116,8 @@ const hasExact = (haystack: string, term: string): boolean => words(escapeRe(fla
  * lacks: the keyword match an ATS makes, in code. Terms outside `keywords` are not seen.
  */
 export function keywordFit(posting: string, cv: string, keywords: string[]): { found: string[]; missing: string[] } {
-  const p = flat(posting);
-  const doc = flat(cv);
+  const p = flat(nameGo(posting));
+  const doc = flat(nameGo(cv));
   // "full-stack" and "fullstack" on the keyword list are one term.
   const seen = new Set<string>();
   const terms = keywords.filter((k) => {
@@ -187,7 +190,15 @@ export function pdfName(name: string | undefined, kind: 'cv' | 'cover-letter'): 
   return `${ascii}-${suffix}.pdf`;
 }
 
-const PRINT_CSS = `<style>
+/** Whether `source` (cv.md, say) changed after `made` was made from it, or `made` is missing: an old one must not go to an employer. */
+export function outdated(folder: string, source: string, made: string): boolean {
+  const changed = (file: string) => statSync(join(folder, file), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return changed(source) > changed(made);
+}
+
+// The policy keeps the page from running a script or loading anything from the web: its text may repeat a posting's.
+const PRINT_HEAD = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src file: data:">
+<style>
 @page { size: A4; margin: 16mm 18mm; }
 body { max-width: none; margin: 0; padding: 0; font-family: "Segoe UI", Helvetica, Arial, sans-serif; font-size: 10.5pt; line-height: 1.4; color: #111; }
 h1 { font-size: 20pt; margin: 0 0 2pt; }
@@ -239,10 +250,10 @@ export function markdownToPdf(folder: string, name: 'cv' | 'cover-letter', conta
   const { text, missing } = fillContact(readFileSync(join(folder, `${name}.md`), 'utf8'), contact);
   const md = join(tmpDir, `pdf-${name}.md`);
   const html = join(tmpDir, `pdf-${name}.html`);
-  const css = join(tmpDir, 'pdf-style.html');
+  const head = join(tmpDir, 'pdf-head.html');
   writeFileSync(md, text);
-  writeFileSync(css, PRINT_CSS);
-  execFileSync(tools.pandoc, [md, '-s', '--metadata', `pagetitle=${name}`, '-H', css, '-o', html], { stdio: 'inherit' });
+  writeFileSync(head, PRINT_HEAD);
+  execFileSync(tools.pandoc, [md, '-s', '--metadata', `pagetitle=${name}`, '-H', head, '-o', html], { stdio: 'inherit' });
   const pdf = join(folder, pdfName(contact?.name, name));
   // The browser says nothing when it cannot replace a PDF that is open elsewhere, and the old one would pass for the new.
   rmSync(pdf, { force: true });

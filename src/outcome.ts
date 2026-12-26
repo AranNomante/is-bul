@@ -73,7 +73,7 @@ export interface Silent {
 export function silentApplications(db: DatabaseSync, days: number, today: string): Silent[] {
   const rows = db
     .prepare(`SELECT j.id, j.source, j.company, j.title, j.applied_at IS NULL AS estimated,
-        substr(COALESCE(j.applied_at, e.evaluated_at, j.first_seen), 1, 10) AS applied
+        date(COALESCE(j.applied_at, e.evaluated_at, j.first_seen), 'localtime') AS applied
       FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
       WHERE j.status = 'applied' AND NOT EXISTS (SELECT 1 FROM events v WHERE v.job_id = j.id)
       ORDER BY applied, j.id`)

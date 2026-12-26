@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fillContact, findPandoc, keywordFit, leftovers, markdownToPdf, parseCheck, pdfName, pdfPages, sourceCvPath } from '../src/pdf.ts';
+import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, leftovers, markdownToPdf, parseCheck, pdfName, pdfPages, sourceCvPath } from '../src/pdf.ts';
 
 test('fillContact fills the placeholders it has values for and takes out the rest with their separators', () => {
   const md = 'City, Turkey · [email] · [phone] · [LinkedIn] · [GitHub] · [website]\n\nMail me at [email].';
@@ -142,6 +142,8 @@ test('keywordFit splits the posting terms of the keyword list into those the CV 
     missing: ['kafka'],
   });
   assert.deepEqual(keywordFit('Build an AI agent.', 'Built AI agents.', ['ai agent']), { found: ['ai agent'], missing: [] });
+  for (const s of ['We go live weekly. Go to market fast.', 'Go-to-market lead', 'Ready to go?']) assert.deepEqual(keywordFit(s, '', ['golang', 'go']), { found: [], missing: [] }, s);
+  for (const s of ['Go, Rust', 'Services in Go and Python', 'a Go developer', 'node, go, python', 'Golang']) assert.deepEqual(keywordFit(s, 'Go', ['golang']), { found: ['golang'], missing: [] }, s);
 });
 
 const pandoc = findPandoc();
@@ -155,5 +157,28 @@ test('markdownToPdf never leaves an old PDF behind to pass for the new one', { s
     assert.equal(existsSync(join(dir, 'Ada-Lovelace-CV.pdf')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const tools = [pandoc, findBrowser(), findPdftotext()];
+test('markdownToPdf runs no script a posting may have put in the text, and keeps the page as it is', { skip: !tools.every(Boolean) && 'no pandoc, browser or pdftotext' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'isbul-pdf-'));
+  try {
+    const ran = "document.querySelector('h1').textContent='RAN'";
+    writeFileSync(join(dir, 'cv.md'), `---
+header-includes: |
+  <script>onload=()=>{${ran}}</script>
+---
+
+# Ada Lovelace
+
+Line one<br>line two <script>${ran}</script><img src=x onerror="${ran}"> \`<script>${ran}</script>\`{=html}
+
+![](x.png){onerror="${ran}"}
+`);
+    const { pdf } = markdownToPdf(dir, 'cv', {}, dir, { pandoc: tools[0] as string, browser: tools[1] as string });
+    assert.match(extractPdfText(pdf, tools[2] as string), /^Ada Lovelace\s+Line one\r?\n\s*line two\s*$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });

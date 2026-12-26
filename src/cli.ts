@@ -1,5 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { agentTarget, type AiTarget, type Posting, runAgent, scoreBatch } from './ai.ts';
 import { openDb, ROOT } from './db.ts';
@@ -10,13 +11,14 @@ import { checkMail, mailParts, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, localDate, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, markdownToPdf, parseCheck, pdfPages, sourceCvPath } from './pdf.ts';
 import { openInBrowser, writeFiller } from './filler.ts';
-import { FRESH_POINTS, type ListRow, listTable, ORDER } from './list.ts';
+import { AGE_DAYS, FRESH_POINTS, type ListRow, listTable, ORDER } from './list.ts';
 import { cvKind, renderDashboard, replyVerdict, reportData, STATUSES } from './report.ts';
 import { applySheet, claimsNoLetter, type SheetJob, sheetFiles } from './sheet.ts';
 import { type Alive, aliveRequest, boardJob, judgeAlive } from './sources/alive.ts';
 import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, formPage, openQuestions, OWNER_LINK_SOURCES, permitQuestion, videoQuestion } from './sources/forms.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
 import { sourceTasks } from './sources/index.ts';
+import { PAUSE_MS } from './sources/kariyer.ts';
 import { parseWebResults } from './sources/websearch.ts';
 import { logFetch, removeDropped, storeJobs } from './store.ts';
 import { excerpt, hiringEmail } from './text.ts';
@@ -33,6 +35,7 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts websearch-save <file.json>
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
+      A file in data/tmp is then deleted.
   node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--batches 1] [--chars 3500] [--flagged] [--out <file>]
       Untriaged postings as JSON, most relevant first, a direct application link counting like one keyword in the title, a
       posting of the last week like one more and one of the last 3 days like two;
@@ -49,8 +52,8 @@ const USAGE = `is-bul (run from the repository root)
   node src/cli.ts save-evals <file.json> [<file.json>...] [--check] [--out <file>]
       Store evaluations: each file a JSON array, or one object. --check marks detailed checks (job-checker): a check
       replaces a triage and keeps the triage's score and verdict beside it; a triage never replaces a check.
-      --out then writes the saved postings as show --out does, with the new evaluation. A file in data/tmp is deleted once
-      all of it is saved.
+      --out then writes the saved postings as show --out does, with the new evaluation. A file in data/tmp is then
+      deleted; its rejected evaluations stay pending.
   node src/cli.ts triage [--lane core|diploma|easy] [--limit 25] [--batches 4] [--flagged] [--ai <platform>] [--model <model>] [--compare]
       pending, the job-triage agent and save-evals in one command, with the agent on another AI platform's API: up to
       --batches batches of --limit postings (on a local server one after another, 5 postings each). A posting without a valid
@@ -224,7 +227,7 @@ function readConfig(): Config {
 async function fetchAll(): Promise<void> {
   const config = readConfig();
   const lastRun = db.prepare('SELECT last_run FROM fetch_log WHERE source_key = ?');
-  const tasks = sourceTasks(config).filter((t) => !opts.only || t.key === opts.only || t.key.startsWith(`${opts.only}:`));
+  const tasks = sourceTasks(config, db).filter((t) => !opts.only || t.key === opts.only || t.key.startsWith(`${opts.only}:`));
   if (!tasks.length) fail(`No source matches "${opts.only}"`);
 
   let added = 0;
@@ -285,6 +288,11 @@ function reportPending(added: number, removed: string): void {
   console.log(`\n${added} new postings; ${n} waiting for triage${perLane}, ${direct} of them with a direct link${flagged.length ? `, ${flagged.length} flagged` : ''}.${removed}`);
 }
 
+/** Deletes an agent's file in data/tmp once it is saved: an agent that writes nothing the next time must not have it saved again. */
+function deleteTemp(file: string): void {
+  if (dirname(resolve(file)) === join(ROOT, 'data', 'tmp')) rmSync(file);
+}
+
 /** Stores the `web-posting-search` agent's results through the same check, pre-filter and dedupe as `fetch`. */
 function websearchSave(file: string): void {
   const config = readConfig();
@@ -297,7 +305,9 @@ function websearchSave(file: string): void {
   if (!Array.isArray(parsed)) fail(`${file}: expected a JSON array of search results`);
   const { jobs, rejected } = parseWebResults(parsed);
   if (rejected.length) console.log(`${rejected.length} rejected:\n${rejected.map((r) => `  ${r}`).join('\n')}`);
-  reportPending(storeJobs(db, config, 'websearch', jobs, now()), '');
+  const added = storeJobs(db, config, 'websearch', jobs, now());
+  deleteTemp(file);
+  reportPending(added, '');
 }
 
 /**
@@ -398,8 +408,7 @@ function show(refs: string[]): void {
 
 /**
  * Each file in turn (src/evals.ts); a file that cannot be read or parsed is reported and the others are still saved. A file in
- * data/tmp is deleted once all of it is saved: the next round uses the same names, and an agent that wrote nothing would
- * otherwise have the last round's file saved again. With --out, the saved postings are then written as `show --out` writes them,
+ * data/tmp is then deleted, rejected evaluations included. With --out, the saved postings are then written as `show --out` writes them,
  * so the next agent reads the new evaluation.
  */
 function saveEvals(files: string[], check: boolean): void {
@@ -420,9 +429,8 @@ function saveEvals(files: string[], check: boolean): void {
     if (errors.length) {
       console.error(`${file}: ${errors.length} rejected:\n${errors.join('\n')}`);
       process.exitCode = 1;
-    } else if (dirname(resolve(file)) === join(ROOT, 'data', 'tmp')) {
-      rmSync(file);
     }
+    deleteTemp(file);
   }
   if (opts.out && savedIds.length) show(savedIds);
 }
@@ -517,16 +525,14 @@ function list(): void {
   const configured = existsSync(join(ROOT, 'config.json')) ? readConfig().application?.listSort : undefined;
   const sort = opts.sort ?? (configured && Object.hasOwn(ORDER, configured) ? configured : 'newest');
   const order = ORDER[sort as keyof typeof ORDER];
-  const all = (
-    db
-      .prepare(`SELECT j.id, j.source, j.company, j.title, coalesce(nullif(j.apply_url, ''), j.url) AS url, ${DIRECT} AS direct, j.apply_questions,
-          j.status, e.lane, e.score, e.remote, e.verdict, e.summary, COALESCE(j.posted_at, j.first_seen) AS posted
-        FROM jobs j JOIN evaluations e ON e.job_id = j.id
-        WHERE (?1 IS NULL OR e.lane = ?1) AND e.score >= ?2 AND (?3 IS NULL OR e.verdict = ?3)
-          AND (?4 IS NULL OR j.status = ?4) AND e.evaluated_at >= ?5
-        ORDER BY ${order}`)
-      .all(opts.lane ?? null, int(opts.min, 0), opts.verdict ?? null, opts.status ?? null, since) as unknown as Omit<ListRow, 'age_days'>[]
-  ).map((r) => ({ ...r, age_days: Math.max(0, Math.floor((Date.now() - Date.parse(r.posted)) / 86_400_000)) }));
+  const all = db
+    .prepare(`SELECT j.id, j.source, j.company, j.title, coalesce(nullif(j.apply_url, ''), j.url) AS url, ${DIRECT} AS direct, j.apply_questions,
+        j.status, e.lane, e.score, e.remote, e.verdict, e.summary, COALESCE(j.posted_at, j.first_seen) AS posted, ${AGE_DAYS} AS age_days
+      FROM jobs j JOIN evaluations e ON e.job_id = j.id
+      WHERE (?1 IS NULL OR e.lane = ?1) AND e.score >= ?2 AND (?3 IS NULL OR e.verdict = ?3)
+        AND (?4 IS NULL OR j.status = ?4) AND e.evaluated_at >= ?5
+      ORDER BY ${order}`)
+    .all(opts.lane ?? null, int(opts.min, 0), opts.verdict ?? null, opts.status ?? null, since) as unknown as ListRow[];
   const matching = opts.direct ? all.filter((r) => r.direct) : all;
   const rows = matching.slice(0, int(opts.limit, 30));
   if (opts.json) {
@@ -554,7 +560,7 @@ function list(): void {
 
 function setStatus(ids: string[], status: string): void {
   if (!STATUSES.includes(status)) fail(`Status must be one of ${STATUSES.join('|')}`);
-  const note = opts.note ? `${now().slice(0, 10)} ${status}: ${opts.note}\n` : '';
+  const note = opts.note ? `${localDate()} ${status}: ${opts.note}\n` : '';
   // The first time a posting is marked applied is kept: `outcome --silent` counts from it.
   const update = db.prepare(`UPDATE jobs SET status = ?1, notes = notes || ?2,
       applied_at = CASE WHEN ?1 = 'applied' THEN coalesce(applied_at, ?3) ELSE applied_at END WHERE id = ?4`);
@@ -604,7 +610,7 @@ function listEvents(id: string): void {
     | undefined;
   if (!job) fail(`No posting with id ${id}`);
   const rows = db.prepare('SELECT date, kind, notes FROM events WHERE job_id = ? ORDER BY date, id').all(id) as unknown as { date: string; kind: string; notes: string }[];
-  console.log(`${job.company} - ${job.title}: status ${job.status}${job.applied_at ? `, marked applied ${job.applied_at.slice(0, 10)}` : ''}`);
+  console.log(`${job.company} - ${job.title}: status ${job.status}${job.applied_at ? `, marked applied ${localDate(new Date(job.applied_at))}` : ''}`);
   if (!rows.length) console.log('No events recorded.');
   for (const r of rows) console.log(`  ${r.date} ${r.kind.padEnd(13)} ${r.notes}`.trimEnd());
 }
@@ -612,7 +618,7 @@ function listEvents(id: string): void {
 function silent(daysArg: string | undefined): void {
   const days = int(daysArg, SILENT_DAYS);
   if (days < 0) fail('Days must be 0 or more');
-  const rows = silentApplications(db, days, now().slice(0, 10));
+  const rows = silentApplications(db, days, localDate());
   const rule = `no event recorded ${days} or more days after applying (default ${SILENT_DAYS}; outcome --silent <days> for another)`;
   if (!rows.length) {
     console.log(`No applied posting with ${rule}.`);
@@ -677,6 +683,7 @@ const UNSURE_PAGE = /^https:\/\/(?:jobs\.lever\.co|[^/]+\.myworkdayjobs\.com)\/|
 /** One request per posting, and one to its employer's page when that is known; with several, each line starts with the posting's id. */
 async function alive(refs: string[]): Promise<void> {
   const ask = statusAsker();
+  let kariyerAsked = false;
   for (const ref of refs) {
     const job = db.prepare('SELECT id, source, url, apply_url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
       | { id: string; source: string; url: string; apply_url: string | null; status: string }
@@ -695,6 +702,11 @@ async function alive(refs: string[]): Promise<void> {
     }
     let result: Alive;
     try {
+      // kariyer.net's bot check counts requests: the same pause as in `fetch`.
+      if (job.source === 'kariyer') {
+        if (kariyerAsked) await sleep(PAUSE_MS);
+        kariyerAsked = true;
+      }
       const { status, body } = await ask(request.url, request.accept);
       result = judgeAlive(job, status, body);
       // freehire learns of a closed posting late: 6 of 54 employer pages opened on 2026-12-17 were already gone.
@@ -712,7 +724,7 @@ async function alive(refs: string[]): Promise<void> {
     // An application keeps its status; only a posting the owner has not acted on becomes closed.
     let marked = '';
     if (result.state === 'closed' && ['new', 'evaluated', 'saved'].includes(job.status)) {
-      db.prepare(`UPDATE jobs SET status = 'closed', notes = notes || ? WHERE id = ?`).run(`${now().slice(0, 10)} closed: ${result.reason}\n`, job.id);
+      db.prepare(`UPDATE jobs SET status = 'closed', notes = notes || ? WHERE id = ?`).run(`${localDate()} closed: ${result.reason}\n`, job.id);
       marked = `; ${job.id} -> closed`;
     } else if (result.state === 'closed') {
       marked = `; status ${job.status} kept`;
@@ -753,7 +765,7 @@ function report(): void {
     .filter((d) => /^general(-|$)/.test(d) && existsSync(join(out, d, 'cv.md')))
     .map((d) => readFileSync(join(out, d, 'cv.md'), 'utf8'));
   const data = reportData(db, (id) => cvKind(outFolder(id), generals));
-  writeFileSync(file, renderDashboard(data, now().slice(0, 10)));
+  writeFileSync(file, renderDashboard(data, localDate()));
   console.log(`Wrote ${file}\n${replyVerdict(data.replies)}`);
 }
 
@@ -784,6 +796,7 @@ function outFolder(id: string): string {
 async function form(ids: string[]): Promise<void> {
   if (ids.length > 1 && !opts.out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-form-{id}.json');
   if (ids.length > 1 && opts.url) fail('--url names the form of one posting only');
+  if (opts.url !== undefined && !(/^https?:\/\//i.test(opts.url) && URL.canParse(opts.url))) fail(`--url needs the whole link, with https://, not "${opts.url}"`);
   for (const id of ids) {
     const job = db.prepare('SELECT id, source, company, title, url, apply_url FROM jobs WHERE id = ?').get(id) as
       | { id: string; source: string; company: string; title: string; url: string; apply_url: string | null }
@@ -855,7 +868,8 @@ function useGeneral(ids: string[]): void {
       continue;
     }
     mkdirSync(folder, { recursive: true });
-    copyFileSync(source, target);
+    // Written, not copied: a copy keeps the old date, and a PDF of the CV it replaces would look newer (outdated in src/pdf.ts).
+    writeFileSync(target, readFileSync(source));
     if (existsSync(answers)) copyFileSync(answers, join(folder, 'answers.md'));
     console.log(`${id}: general CV -> ${relative(ROOT, target).replaceAll('\\', '/')}`);
   }
@@ -879,22 +893,25 @@ function cvText(): void {
   console.log(`CV text -> ${relative(ROOT, out).replaceAll('\\', '/')}`);
 }
 
-/** Each posting or folder in turn; one that fails is reported and the others still get their PDFs. */
-function pdf(refs: string[]): void {
+/** Each posting or folder in turn; one that fails is reported and the others still get their PDFs. Returns those that have them. */
+function pdf(refs: string[]): string[] {
   const pandoc = findPandoc();
   const browser = findBrowser();
   if (!pandoc) fail('pandoc not found: install it (https://pandoc.org/installing.html), or paste the Markdown into Google Docs and download it as PDF');
   if (!browser) fail('No Chrome or Edge found to print the PDF: install one, or paste the Markdown into Google Docs and download it as PDF');
-  refs.forEach((ref, i) => {
+  const made = refs.filter((ref, i) => {
     if (i) console.log('');
     try {
       pdfOne(ref, { pandoc, browser });
+      return true;
     } catch (e) {
       console.error(`${ref}: ${e instanceof Error ? e.message : e}`);
       process.exitCode = 1;
+      return false;
     }
   });
   if (existsSync(FILLER)) updateFiller();
+  return made;
 }
 
 function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
@@ -904,6 +921,8 @@ function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
   // Absolute, because the headless browser resolves a relative --print-to-pdf path against its own directory.
   const folder = job ? outFolder(job.id) : resolve(ref);
   if (!existsSync(join(folder, 'cv.md'))) throw new Error(`No cv.md in ${folder}: run /tailor or /cv first`);
+  // Should the PDFs fail, the last sheet must not go on naming the old ones.
+  if (opts.sheet) rmSync(join(folder, 'sheet.md'), { force: true });
   const tmp = join(ROOT, 'data', 'tmp');
   mkdirSync(tmp, { recursive: true });
   const { contact, keywords } = readConfig();
@@ -972,7 +991,7 @@ function filler(ids: string[]): void {
   for (const id of ids) {
     const posting = postings.find((p) => p.id === id);
     if (!posting) {
-      console.error(`${id}: not prepared, or already applied to: it needs a CV PDF in ${outFolder(id)}`);
+      console.error(`${id}: not prepared, or already applied to: it needs PDFs newer than their Markdown in ${outFolder(id)} (node src/cli.ts pdf ${id})`);
       process.exitCode = 1;
       continue;
     }
@@ -1079,14 +1098,16 @@ switch (command) {
   case 'cv-text':
     cvText();
     break;
-  case 'pdf':
+  case 'pdf': {
     arg(0, 'pdf <id|folder> [<id|folder>...] [--sheet]');
-    pdf(args);
-    if (opts.sheet) {
+    const made = pdf(args);
+    // No sheet without new PDFs: it would name the old ones as the files to upload.
+    if (opts.sheet && made.length) {
       console.log('\n======\n');
-      sheet(args, true);
+      sheet(made, true);
     }
     break;
+  }
   case 'filler':
     filler(args);
     break;

@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openDb, twinLookup } from '../src/db.ts';
+import { openDb, twinLookup as lookup } from '../src/db.ts';
+
+const NOW = Date.parse('2026-12-10T00:00:00Z');
+const twinLookup = (db: ReturnType<typeof openDb>, now = NOW) => lookup(db, now);
 
 function withDb(run: (db: ReturnType<typeof openDb>) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'isbul-twin-'));
@@ -51,5 +54,13 @@ test('twinLookup skips a closed posting, so a role reposted after it closed come
     assert.equal(twinLookup(db)('acme:backend-engineer'), undefined);
     insert(db, 'greenhouse:acme:2', 'new', '2026-12-01T00:00:00Z', 'Ankara');
     assert.deepEqual({ ...twinLookup(db)('acme:backend-engineer') }, { id: 'greenhouse:acme:2', location: 'Ankara' });
+  });
+});
+
+test('twinLookup skips a posting no source has shown for 60 days, so a role opened again comes back as new', () => {
+  withDb((db) => {
+    insert(db, 'greenhouse:acme:1', 'rejected', '2026-10-01T00:00:00.000Z');
+    assert.equal(twinLookup(db, Date.parse('2026-11-29T00:00:00Z'))('acme:backend-engineer')?.id, 'greenhouse:acme:1');
+    assert.equal(twinLookup(db, Date.parse('2026-12-01T00:00:00Z'))('acme:backend-engineer'), undefined);
   });
 });

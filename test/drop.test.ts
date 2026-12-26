@@ -108,6 +108,9 @@ test('needsForeignPermit finds a required permit, residence or citizenship abroa
     'A valid EU work permit is required',
     'US citizenship required',
     'You must be located in the United States.',
+    'We do not require you to be authorized to work in the US. You must have the right to work in the UK.',
+    'No US citizenship needed\nMust have the right to work in the UK',
+    'Visa support: no\nUS citizenship',
   ]) {
     assert.equal(needsForeignPermit(s), true, s);
   }
@@ -117,6 +120,7 @@ test('needsForeignPermit finds a required permit, residence or citizenship abroa
     'No US work authorization needed.',
     "You don't need a US work permit.",
     'If you are located in the EU or UK visit our privacy policy.',
+    'You do not need to be authorized to work in the US or to hold an EU work permit.',
     'You must be based in the UK or Europe.',
     'You should be based in EU time zones.',
     'We work with US citizens and companies.',

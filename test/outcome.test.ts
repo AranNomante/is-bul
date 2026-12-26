@@ -79,7 +79,7 @@ test('addEvent records an event and changes the status only with setStatus', () 
 test('silentApplications lists applied postings with no event the given days or more after applying', () => {
   const db = openDb(':memory:');
   addJob(db, 'hn:old', 'applied', '2026-11-20T09:00:00.000Z'); // 19 days
-  addJob(db, 'hn:edge', 'applied', '2026-11-25T23:00:00.000Z'); // 14 days
+  addJob(db, 'hn:edge', 'applied', new Date(2026, 10, 25, 0, 30).toISOString()); // 14 days, half an hour past midnight where the owner is
   addJob(db, 'hn:recent', 'applied', '2026-12-01T09:00:00.000Z'); // 8 days
   addJob(db, 'hn:replied', 'applied', '2026-11-01T09:00:00.000Z');
   addEvent(db, 'hn:replied', 'reply', '2026-11-05', '');

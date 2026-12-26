@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -127,4 +127,27 @@ test('writeFiller packs the postings that have a CV, with form.md as answers', (
     },
   ]);
   for (const f of ['manifest.json', 'background.js', 'match.js', 'fill.js', 'data.json', 'files/acme_1/cv.pdf']) assert.ok(existsSync(join(target, f)), f);
+});
+
+test('writeFiller leaves out a posting whose CV or cover letter changed after its PDF was made', () => {
+  const folder = join(dir, 'acme_3');
+  mkdirSync(folder);
+  const write = (name: string, second: number) => {
+    writeFileSync(join(folder, name), name);
+    utimesSync(join(folder, name), second, second);
+  };
+  const job = { id: 'acme:3', company: 'Acme', title: 'Engineer', url: 'https://acme.test/jobs/3', status: 'evaluated' };
+  const packed = () => writeFiller(join(dir, 'filler-stale'), [{ job, folder }], contact, 'Izmir').length;
+  write('cv.md', 100);
+  write('Ada-Lovelace-CV.pdf', 200);
+  assert.equal(packed(), 1);
+  write('cv.md', 300);
+  assert.equal(packed(), 0);
+  write('Ada-Lovelace-CV.pdf', 400);
+  write('cover-letter.md', 300);
+  assert.equal(packed(), 0, 'a letter without its PDF');
+  write('Ada-Lovelace-Cover-Letter.pdf', 200);
+  assert.equal(packed(), 0, 'an old letter');
+  write('Ada-Lovelace-Cover-Letter.pdf', 400);
+  assert.equal(packed(), 1);
 });

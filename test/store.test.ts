@@ -57,6 +57,41 @@ test('storeJobs sends a filled-in description back to triage unless the owner ac
   assert.deepEqual(rows(db, 'SELECT status, description FROM jobs ORDER BY id'), [{ status: 'new', description: longer }, { status: 'applied', description: longer }]);
 });
 
+test('a stored posting whose full text rules it out gets that text, so removeDropped deletes it', () => {
+  const db = openDb(':memory:');
+  const strict = { ...config, skipForeignPermits: true };
+  storeJobs(db, strict, 'x', [job('1')], TS);
+  storeJobs(db, strict, 'x', [job('1', { description: 'Build APIs.\n\nYou must be authorized to work in the US.' }), job('2', { description: 'US citizenship required.' })], TS);
+  assert.deepEqual(rows(db, 'SELECT id FROM jobs'), [{ id: 'remotive:1' }]);
+  assert.match(removeDropped(db, strict, () => false), /1 permit/);
+  assert.deepEqual(rows(db, 'SELECT id FROM jobs'), []);
+});
+
+test('a merged row is on-site only when all its postings are, so a remote one is not deleted with an on-site twin', () => {
+  const db = openDb(':memory:');
+  const c = { ...config, onsiteCities: ['izmir'] };
+  const twins = (a: boolean | null, b: boolean | null) => {
+    db.exec('DELETE FROM jobs');
+    storeJobs(db, c, 'x', [job('1', { location: 'Türkiye', remote: a }), job('2', { location: 'Istanbul', remote: b })], TS);
+    return [rows(db, 'SELECT remote FROM jobs')[0]?.remote, removeDropped(db, c, () => false)];
+  };
+  assert.deepEqual(twins(false, true), [1, '']);
+  assert.deepEqual(twins(true, null), [1, '']);
+  assert.deepEqual(twins(false, null), [null, '']);
+  assert.deepEqual(twins(null, true), [1, '']);
+});
+
+test("a web search result takes the full text of the same posting from a source, and no other posting takes a twin's", () => {
+  const db = openDb(':memory:');
+  const text = 'Build APIs in Node.js for a team of ten.';
+  storeJobs(db, config, 'x', [job('1', { source: 'websearch', description: 'Snippet' }), job('2', { title: 'Data Engineer', description: 'Short' })], TS);
+  db.exec("UPDATE jobs SET status = 'evaluated'");
+  storeJobs(db, config, 'x', [job('3', { description: text }), job('4', { title: 'Data Engineer', description: text })], TS);
+  assert.deepEqual(rows(db, 'SELECT id, status, description FROM jobs ORDER BY id'), [
+    { id: 'remotive:2', status: 'evaluated', description: 'Short' }, { id: 'websearch:1', status: 'new', description: text },
+  ]);
+});
+
 test('removeDropped deletes only what the owner has not acted on, and moves a posting to its new lane', () => {
   const db = openDb(':memory:');
   const names = ['new', 'evaluated', 'saved', 'folder', 'event'];
