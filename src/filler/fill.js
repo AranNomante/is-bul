@@ -148,11 +148,10 @@ async function isbulFill({ contact, answers, files }) {
     e.preventDefault();
     e.stopImmediatePropagation();
   };
+  // Each with its field, and whether that still holds the answer: two questions may have the same label.
   const filled = [];
   const left = [];
-  const done = (label, ok, el, required) => {
-    if (ok) return filled.push(label.slice(0, 60));
-    if (!required) return;
+  const leave = (label, el) => {
     left.push(label.slice(0, 60) || 'a field without a label');
     el.style.outline = '2px solid orange';
   };
@@ -162,13 +161,14 @@ async function isbulFill({ contact, answers, files }) {
   const roots = [window, ...deep(document).flatMap((el) => el.shadowRoot ?? [])];
   for (const r of roots) r.addEventListener('submit', stop, true);
   try {
-    // Asked again at each step: a form may redraw its fields once it has the CV, and the old ones are off the page then.
+    // Asked again at each step: a form may redraw its fields once it has the CV or an answer, and the old ones are off the page then.
     const fields = () => all('input, textarea, select').filter((el) => !el.disabled && !el.readOnly);
 
     // Files first: some boards read the CV and fill in fields from it.
     const uploads = fields().filter((el) => el.type === 'file');
     // Attached at an earlier click: some boards empty the input once they have the file.
     const attached = (f) => [document.body.innerText, ...roots.slice(1).map((r) => r.textContent)].some((s) => s.includes(f.name));
+    const kept = (f) => attached(f) || all('input[type=file]').some((el) => [...el.files].some((x) => x.name === f.name));
     let cvBox = false;
     let skipped;
     for (const el of uploads) {
@@ -186,34 +186,41 @@ async function isbulFill({ contact, answers, files }) {
       if (el.files.length) continue;
       const f = files[kind];
       if (f && attached(f)) continue;
+      const name = kind === 'cv' ? 'CV' : kind === 'letter' ? 'Cover letter' : label;
       if (f) {
         const list = new DataTransfer();
         list.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: 'application/pdf' }));
         el.files = list.files;
         say(el, 'input', 'change');
-      }
-      done(kind === 'cv' ? 'CV' : kind === 'letter' ? 'Cover letter' : label, !!f, el, el.required || kind === 'cv');
+        filled.push({ label: name, el, holds: () => kept(f) });
+      } else if (el.required || kind === 'cv') leave(name, el);
     }
     // The only box for the CV may be the one that also fills in the form: the owner decides.
-    if (skipped && !cvBox && !attached(files.cv)) done('CV', false, skipped, true);
+    if (skipped && !cvBox && !attached(files.cv)) leave('CV', skipped);
     if (filled.length) await sleep(3000);
 
+    // The first option of a select is usually "Please select". A list shows its choice beside its input, which stays empty.
+    const empty = (el) =>
+      el.tagName === 'SELECT' ? el.selectedIndex <= 0 : !el.value && !(isList(el) && el.closest('[class*=control]')?.querySelector('[class*=single-value], [class*=singleValue]'));
+    const open = (el) =>
+      !['file', 'radio', 'checkbox', 'hidden', 'submit', 'button', 'image', 'reset'].includes(el.type) && el.isConnected && visible(el) && empty(el);
+    // Answered, though the field may not show it: a list, or a select whose first option is the answer.
+    const answered = new Set();
     for (const el of fields()) {
-      if (['file', 'radio', 'checkbox', 'hidden', 'submit', 'button', 'image', 'reset', 'password'].includes(el.type)) continue;
-      if (!el.isConnected || !visible(el)) continue;
+      if (!open(el) || el.type === 'password') continue;
       const label = labelOf(el);
+      const holds = () => el.isConnected && (answered.has(el) || !empty(el));
       if (el.tagName === 'SELECT') {
-        // The first option is usually "Please select".
-        if (el.selectedIndex > 0) continue;
         const answer = answerTo(label) ?? contactFor(el, label);
         const at = answer ? pick(answer, [...el.options].map(text)) : -1;
-        if (at >= 0) set(el, el.options[at].value);
-        done(label, at >= 0, el, mustFill(el, label));
+        if (at === 0) answered.add(el);
+        if (at >= 0) {
+          set(el, el.options[at].value);
+          filled.push({ label, el, holds });
+        }
         continue;
       }
       const list = isList(el);
-      // A list shows its choice beside its input, which stays empty.
-      if (el.value || (list && el.closest('[class*=control]')?.querySelector('[class*=single-value], [class*=singleValue]'))) continue;
       const answer = answerTo(label) ?? contactFor(el, label);
       let ok = false;
       if (answer && list) ok = await choose(el, answer);
@@ -227,40 +234,58 @@ async function isbulFill({ contact, answers, files }) {
           ok = el.value !== '';
         }
       }
-      done(label, ok, el, mustFill(el, label));
+      if (ok && list) answered.add(el);
+      if (ok) filled.push({ label, el, holds });
     }
 
     // Radio buttons and checkboxes that share a name are one question; a checkbox alone is a statement, for the owner.
-    const groups = new Map();
-    for (const el of fields()) if (['radio', 'checkbox'].includes(el.type) && el.name) groups.set(`${el.type} ${el.name}`, [...(groups.get(`${el.type} ${el.name}`) ?? []), el]);
-    for (const els of groups.values()) {
-      if (els.length < 2 || els.some((el) => el.checked)) continue;
-      const options = els.map((el) => text(el.labels?.[0]) || el.value);
+    const groups = () => [...Map.groupBy(fields().filter((el) => ['radio', 'checkbox'].includes(el.type)), (el) => (el.name ? `${el.type} ${el.name}` : el)).values()];
+    const chosen = (els) => els.some((el) => el.checked || el.getAttribute('aria-pressed') === 'true');
+    const optionsOf = (els) => els.map((el) => (el.tagName === 'BUTTON' ? text(el) : text(el.labels?.[0]) || el.value));
+    for (const els of groups()) {
+      if (els.length < 2 || chosen(els)) continue;
+      const options = optionsOf(els);
       const label = groupLabel(els, options);
       const answer = answerTo(label);
       // Several boxes: one answer per line, or commas between them.
       const ways = !answer ? [] : els[0].type === 'radio' ? [[answer]] : [/\n|,\s*/, /\n/].map((by) => [answer].flat()[0].split(by));
       const wanted = ways.map((way) => way.map((a) => pick(a, options))).find((way) => way.every((i) => i >= 0));
-      const ok = !!wanted && els[0].isConnected;
-      if (ok) for (const i of new Set(wanted)) els[i].click();
-      done(label, ok, els[0].closest('fieldset') ?? els[0], mustFill(els[0], label));
+      if (!wanted) continue;
+      for (const i of new Set(wanted)) els[i].click();
+      filled.push({ label, el: els[0], holds: () => els[0].isConnected && chosen(els) });
     }
 
     // Ashby's Yes and No: buttons that carry a pressed state.
-    const rows = new Map();
-    for (const b of all('button[type=button][aria-pressed]')) rows.set(b.parentElement, [...(rows.get(b.parentElement) ?? []), b]);
-    for (const [row, buttons] of rows) {
-      if (buttons.length < 2 || buttons.some((b) => b.getAttribute('aria-pressed') === 'true')) continue;
-      const options = buttons.map(text);
+    const rows = () => [...Map.groupBy(all('button[type=button][aria-pressed]'), (b) => b.parentElement).values()];
+    for (const buttons of rows()) {
+      if (buttons.length < 2 || chosen(buttons)) continue;
+      const options = optionsOf(buttons);
       const label = groupLabel(buttons, options);
       const answer = answerTo(label);
       const at = answer ? pick(answer, options) : -1;
-      if (at >= 0) buttons[at].click();
-      done(label, at >= 0, row, /[*✱]/.test(label));
+      if (at < 0) continue;
+      buttons[at].click();
+      filled.push({ label, el: buttons[0], holds: () => buttons[0].isConnected && chosen(buttons) });
     }
     await sleep(300);
+
+    // What is still empty on the page as it is now: an answer may have redrawn or added a field after its turn.
+    const lost = filled.filter((x) => !x.holds());
+    const check = (label, el, box) => {
+      if (mustFill(el, label) || lost.some((x) => x.el === el)) leave(label, box);
+    };
+    for (const { label, el } of lost) if (el.type === 'file') leave(label, el.isConnected ? el : (all('input[type=file]')[0] ?? el));
+    for (const el of fields()) {
+      if (open(el) && !answered.has(el)) check(labelOf(el), el, el);
+    }
+    for (const els of [...groups(), ...rows()]) {
+      if (chosen(els)) continue;
+      if (els.length > 1) check(groupLabel(els, optionsOf(els)), els[0], els[0].closest('fieldset') ?? els[0].parentElement);
+      // A consent is only counted, never ticked. Its box may be hidden behind a drawn one.
+      else if (els[0].type === 'checkbox' && [els[0], ...els[0].labels].some(visible)) check(labelOf(els[0]), els[0], els[0].parentElement);
+    }
+    return { filled: filled.filter((x) => !lost.includes(x)).map((x) => x.label.slice(0, 60)), left };
   } finally {
     for (const r of roots) r.removeEventListener('submit', stop, true);
   }
-  return { filled, left };
 }

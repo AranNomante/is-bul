@@ -149,18 +149,30 @@ test('openDb makes the keys of stored C++ and C# titles again, once', () => {
   });
 });
 
-test('a scored posting its board still lists stays when the title filter no longer takes it, and goes when it moves out of reach', () => {
-  const db = openDb(':memory:');
+test('a scored posting its board still lists stays when the title filter no longer takes it, and goes when it no longer fits', () => {
   const open = job('acme:open', { source: 'ashby' });
+  const german = job('acme:german', { source: 'ashby', title: 'Customer Support Specialist (German)' });
   const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
-  storeJobs(db, config, 'ashby:acme', [open], daysAgo(9));
-  db.exec("UPDATE jobs SET status = 'evaluated'");
-  const narrower = { ...config, excludeTitles: ['backend'] };
-  storeJobs(db, narrower, 'ashby:acme', [open], daysAgo(0));
   const read = new Set(['ashby:acme']);
+  const db = openDb(':memory:');
+  assert.equal(storeJobs(db, { ...config, languages: ['english', 'german'] }, 'ashby:acme', [open, german], daysAgo(9)), 2);
+  db.exec("UPDATE jobs SET status = 'evaluated'");
+  const narrower = { ...config, excludeTitles: ['backend'], languages: ['english'] };
+  storeJobs(db, narrower, 'ashby:acme', [open, german], daysAgo(0));
   assert.equal(removeDropped(db, narrower, () => false, read), '');
 
-  db.prepare('UPDATE jobs SET last_seen = ?').run(daysAgo(9));
-  storeJobs(db, config, 'ashby:acme', [{ ...open, location: 'Remote, United States' }], daysAgo(0));
-  assert.match(removeDropped(db, config, () => false, read), /1 stale/, 'the job has moved out of reach');
+  const strict = { ...config, onsiteCities: ['Izmir'], skipForeignPermits: true };
+  const changes: Partial<RawJob>[] = [
+    { location: 'Remote, United States' },
+    { location: 'Istanbul, Turkey', remote: false },
+    { description: 'You must have the right to work in the UK.' },
+    { description: 'The first step is an AI interview.' },
+  ];
+  for (const change of changes) {
+    const db = openDb(':memory:');
+    storeJobs(db, strict, 'ashby:acme', [open], daysAgo(9));
+    db.exec("UPDATE jobs SET status = 'evaluated'");
+    storeJobs(db, strict, 'ashby:acme', [{ ...open, ...change }], daysAgo(0));
+    assert.match(removeDropped(db, strict, () => false, read), /1 stale/, JSON.stringify(change));
+  }
 });

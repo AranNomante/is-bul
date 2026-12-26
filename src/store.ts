@@ -131,8 +131,8 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
       // Only a description that extends the stored one counts as filled in, not an edited one.
       const longer = old !== undefined && job.description.length > old.description.length && job.description.startsWith(old.description);
       const pf = screen(job, config);
-      // Still listed, also when the title filter no longer takes it; one moved to a place out of reach is as good as gone.
-      if (old && !('skip' in pf && pf.skip === 'location')) touch.run(ts, id);
+      // Still listed, also when a change to the title words rejects it; one that itself changed (place, permit, AI interview) is as good as gone.
+      if (old && (!('skip' in pf) || pf.skip === 'title' || pf.skip === 'language')) touch.run(ts, id);
       if ('skip' in pf) {
         skipped[pf.skip] = (skipped[pf.skip] ?? 0) + 1;
         // A stored posting still gets the full text that rules it out, so `removeDropped` can delete it.

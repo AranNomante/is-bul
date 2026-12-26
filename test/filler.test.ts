@@ -71,7 +71,7 @@ test('the filler fills a form and never submits it', { skip: !browser && 'no Chr
     autofill: '',
     resume: 'Ada-Lovelace-CV.pdf',
   });
-  assert.deepEqual(out.left, ['Describe yourself in ten characters *', 'Your birth date *'].sort());
+  assert.deepEqual(out.left, ['Describe yourself in ten characters *', 'I agree to the privacy policy *', 'Your birth date *'].sort());
 });
 
 test('the filler reaches fields in shadow roots and picks the resume upload', { skip: !browser && 'no Chrome or Edge' }, () => {
@@ -87,8 +87,8 @@ test('the filler reaches fields in shadow roots and picks the resume upload', { 
 });
 
 test('the filler leaves a CV box it skips to the owner, and goes on when the form redraws its questions', { skip: !browser && 'no Chrome or Edge' }, () => {
-  const input = { contact: fillerContact(contact, 'Izmir'), answers: [['Are you open to remote work?', 'Yes'], ['Do you have a laptop?', 'Yes']], files: { cv: { name: 'Ada-Lovelace-CV.pdf', data: btoa('%PDF-1.4 cv') } } };
-  /** What it reports as left, then `after`: an expression read from the page once it is done. */
+  const input = { contact: fillerContact(contact, 'Izmir'), answers: [['Which country do you live in?', 'Turkey'], ['Are you open to remote work?', 'Yes'], ['Do you have a laptop?', 'Yes']], files: { cv: { name: 'Ada-Lovelace-CV.pdf', data: btoa('%PDF-1.4 cv') } } };
+  /** What it reports as left, then `after`: an expression read from the page, or from the report `r`, once it is done. */
   const left = (name: string, html: string, before = '', after = `''`) => {
     const dom = run(name, `document.body.innerHTML = ${JSON.stringify(html)}; ${before}
       isbulFill(${JSON.stringify(input)}).then((r) => (r.left.join('|') || 'none') + ${after}, (e) => 'failed: ' + e.message).then((s) => (document.body.innerHTML = '<pre id="out">' + s + '</pre>'))`);
@@ -102,6 +102,30 @@ test('the filler leaves a CV box it skips to the owner, and goes on when the for
   // An answer that redraws the next question: that one is left to the owner, not reported as filled.
   const next = '<div id="n"><fieldset><legend>Do you have a laptop? *</legend><label><input type="radio" name="b" value="yes">Yes</label><label><input type="radio" name="b" value="no">No</label></fieldset></div>';
   assert.equal(left('chained', `${question}${next}`, "w.addEventListener('change', () => (n.innerHTML = n.innerHTML));"), 'Do you have a laptop? *');
+  // The same for a field an answer redraws or adds, for pressed-state buttons, and for an answer the page loses again.
+  const country = '<label for="c">Which country do you live in? *</label><select id="c"><option value="">Select</option><option value="t">Turkey</option></select>';
+  const email = '<label for="m">Email *</label><input id="m" type="email">';
+  const filled = "' / ' + r.filled.join('|')";
+  assert.equal(left('select', `${country}<div id="n">${email}</div>`, "c.addEventListener('change', () => (n.innerHTML = n.innerHTML));", filled), 'Email * / Which country do you live in? *');
+  assert.equal(left('added', `${country}<div id="n"></div>`, `c.addEventListener('change', () => (n.innerHTML = ${JSON.stringify(email)}));`, filled), 'Email * / Which country do you live in? *');
+  assert.equal(left('lost', `${email.replace(' *', '')}<p></p>${country}`, "c.addEventListener('change', () => (m.value = ''));", filled), 'Email / Which country do you live in? *');
+  const pressed = (id: string, q: string) => `<div id="${id}"><fieldset><legend>${q} *</legend><div><button type="button" aria-pressed="false">Yes</button><button type="button" aria-pressed="false">No</button></div></fieldset></div>`;
+  assert.equal(
+    left('pressed', pressed('p', 'Are you open to remote work?') + pressed('n', 'Do you have a laptop?'), "p.addEventListener('click', (e) => { e.target.setAttribute('aria-pressed', 'true'); n.innerHTML = n.innerHTML; });", filled),
+    'Do you have a laptop? * / Are you open to remote work? *',
+  );
+  // A CV the form drops again, and what only the owner may give.
+  const cv = '<div id="n"><label for="r">Resume</label><input type="file" id="r"></div>';
+  assert.equal(left('dropped', country + cv, "c.addEventListener('change', () => (n.innerHTML = n.innerHTML));", filled), 'CV / Which country do you live in? *');
+  assert.equal(left('shown-name', country + cv, "c.addEventListener('change', () => (n.innerHTML = 'Ada-Lovelace-CV.pdf'));"), 'none');
+  assert.equal(left('owner', '<p><label for="s">Email *</label><input id="s" type="password"></p><p><label><input type="checkbox" required> I agree</label></p><p><label><input type="checkbox" name="news"> Send me news</label></p>', '', "' / ' + s.value"), 'Email *|I agree / ', 'a password field stays empty whatever its label says');
+  // Two fields with one label, and an optional question that is redrawn: each by its own field.
+  assert.equal(left('same', '<p><label for="x">Email</label><input id="x"></p><p><label for="y">Email</label><select id="y"><option>Work</option><option>Home</option></select></p>', '', filled), 'none / Email');
+  assert.equal(left('optional', country + question.replace('id="w"', 'id="n"').replace(/<label for="e">.*?type="email">/, ''), "c.addEventListener('change', () => setTimeout(() => (n.innerHTML = n.innerHTML), 100));", filled), 'none / Which country do you live in? *');
+  // A select whose first option is the answer, and a list that shows its choice elsewhere, are answered.
+  const first = '<label for="c">Which country do you live in? *</label><select id="c"><option>Turkey</option><option>Spain</option></select>';
+  const list = '<div><label for="l">Do you have a laptop? *</label><input id="l" role="combobox"></div><div role="option" id="o">Yes</div>';
+  assert.equal(left('shown', first + list, "o.addEventListener('click', () => setTimeout(() => (l.value = ''), 200));"), 'none');
 });
 
 test('the dummy page does submit when its button is clicked', { skip: !browser && 'no Chrome or Edge' }, () => {
