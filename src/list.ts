@@ -32,14 +32,17 @@ export const NEW_DAYS = 3;
 export const FRESH_POINTS = `CASE WHEN julianday('now') - julianday(coalesce(j.posted_at, j.first_seen)) <= ${NEW_DAYS} THEN 6
   WHEN julianday('now') - julianday(coalesce(j.posted_at, j.first_seen)) <= 7 THEN 3 ELSE 0 END`;
 
+/** SQL, the whole days since a row of `jobs j` was published, as `list` shows and compares them. */
+export const AGE_DAYS = `max(0, CAST(julianday('now') - julianday(coalesce(j.posted_at, j.first_seen)) AS INTEGER))`;
+
 /**
  * `list`'s SQL order. `newest` (the default): newest posting first, the higher score first among equal ages. `score`: the
- * highest score first, then the freshest, then remote before on-site.
+ * highest score first, then the freshest, then remote before on-site. Ages are compared in the whole days the table shows: by the second, hardly two are equal.
  */
 export const ORDER = {
-  newest: 'posted DESC, e.score DESC',
-  score: `e.score DESC, posted DESC,
-    CASE e.remote WHEN 'eligible' THEN 0 WHEN 'unclear' THEN 1 WHEN 'onsite_tr' THEN 2 ELSE 3 END`,
+  newest: 'age_days, e.score DESC, posted DESC',
+  score: `e.score DESC, age_days,
+    CASE e.remote WHEN 'eligible' THEN 0 WHEN 'unclear' THEN 1 WHEN 'onsite_tr' THEN 2 ELSE 3 END, posted DESC`,
 } as const;
 
 const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();

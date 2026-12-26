@@ -1,5 +1,5 @@
 import { isStale } from '../filter.ts';
-import { getJson } from '../http.ts';
+import { badRequest, getJson } from '../http.ts';
 import { htmlToText } from '../text.ts';
 import type { Config, RawJob } from '../types.ts';
 
@@ -39,18 +39,28 @@ function location(countries: string[]): string {
 // Terms: apply through applicationLink unchanged, name Himalayas as the source, pass the jobs on to no other board.
 export async function fetchHimalayas(config: Config): Promise<RawJob[]> {
   const jobs = new Map<string, HimalayasJob>();
-  for (const q of config.himalayasQueries.slice(0, MAX_QUERIES)) {
+  let failed: Error | undefined;
+  // A search the site turns down is left out; any other failure ends the run. The postings read so far are kept.
+  search: for (const q of config.himalayasQueries.slice(0, MAX_QUERIES)) {
     for (let page = 1; page <= MAX_PAGES; page++) {
       // country=TR keeps postings open to Turkey, worldwide ones included.
-      const data = await getJson<{ jobs: HimalayasJob[] }>(
-        `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=TR&sort=recent&page=${page}`,
-      );
+      let data: { jobs: HimalayasJob[] };
+      try {
+        data = await getJson(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&country=TR&sort=recent&page=${page}`);
+      } catch (e) {
+        failed = e as Error;
+        const next = badRequest(e);
+        console.warn(`himalayas: "${q}" page ${page} failed (${failed.message}); ${next ? 'search left out' : 'no more requests this run'}`);
+        if (next) break;
+        break search;
+      }
       for (const j of data.jobs) jobs.set(j.guid, j);
       if (data.jobs.length < PAGE_SIZE) break;
       // Sorted newest first: once a whole page is too old, the next ones are too.
       if (data.jobs.every((j) => isStale(j.pubDate ? new Date(j.pubDate * 1000).toISOString() : null))) break;
     }
   }
+  if (failed && !jobs.size) throw failed;
   return [...jobs.values()].map((j) => ({
     source: 'himalayas',
     externalId: `${j.companySlug}:${j.guid.split('/').pop()}`,

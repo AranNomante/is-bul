@@ -1,13 +1,16 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { MAX_AGE_DAYS } from './filter.ts';
 import { guard, type PostingText } from './guard.ts';
+import { dedupeKey } from './text.ts';
 
 export const ROOT = join(import.meta.dirname, '..');
 
 export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
   mkdirSync(join(ROOT, 'data', 'tmp'), { recursive: true });
-  const db = new DatabaseSync(file);
+  // Another command may be writing: wait for it, up to 5 s.
+  const db = new DatabaseSync(file, { timeout: 5000 });
   db.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS jobs (
@@ -66,8 +69,21 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
   addAppliedAt(db);
   addApplyUrl(db);
   addEvalKind(db);
+  renewKeys(db);
   return db;
 }
+
+/** Up to 0.13.0 "C++", "C#" and "C" gave one `dedupe_key`. The stored keys are made again once, so a stored posting still finds its twins. */
+function renewKeys(db: DatabaseSync): void {
+  if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version >= 1) return;
+  const rows = db.prepare(`SELECT id, company, title FROM jobs WHERE title LIKE '%c++%' OR title LIKE '%c#%' OR title LIKE '%f#%'`).all() as { id: string; company: string; title: string }[];
+  const update = db.prepare('UPDATE jobs SET dedupe_key = ? WHERE id = ?');
+  for (const r of rows) update.run(dedupeKey(r.company, r.title), r.id);
+  db.exec('PRAGMA user_version = 1');
+}
+
+// Keys of employers that hide their name, or whose name was not found: two of them with one title are not one posting.
+const UNNAMED = /^(?:|unknown|gizli(?:-firma|-sirket)?|confidential(?:-company)?):/;
 
 /**
  * `evaluations.kind` is `triage` or `check` (`save-evals --check`). When a check replaces a triage, `triage_score` and
@@ -84,15 +100,18 @@ function addEvalKind(db: DatabaseSync): void {
 
 /**
  * The stored posting a new one repeats (same `dedupeKey`: company and title), in any source or city: the first one seen. A
- * closed posting is no twin, so a role reposted after it closed comes back as a new posting. With `employerPage` (the new one
+ * closed posting is no twin, nor is one no source has shown for MAX_AGE_DAYS, so a role opened again comes back as a new posting. With `employerPage` (the new one
  * links to the employer's own board), a Himalayas posting the owner has not acted on is no twin either: Himalayas' API terms
- * forbid putting a direct link on its jobs, so the employer's posting gets its own row.
+ * forbid putting a direct link on its jobs, so the employer's posting gets its own row. A posting without its employer's name
+ * has no twin.
  */
-export function twinLookup(db: DatabaseSync): (key: string, employerPage?: boolean) => { id: string; location: string } | undefined {
-  const q = db.prepare(`SELECT id, location FROM jobs WHERE dedupe_key = ?1 AND status != 'closed'
+export function twinLookup(db: DatabaseSync, now = Date.now()): (key: string, employerPage?: boolean) => { id: string; location: string } | undefined {
+  const q = db.prepare(`SELECT id, location FROM jobs WHERE dedupe_key = ?1 AND status != 'closed' AND last_seen > ?3
       AND NOT (?2 AND source = 'himalayas' AND status IN ('new', 'evaluated'))
     ORDER BY first_seen, id LIMIT 1`);
-  return (key, employerPage = false) => q.get(key, employerPage ? 1 : 0) as { id: string; location: string } | undefined;
+  const since = new Date(now - MAX_AGE_DAYS * 86_400_000).toISOString();
+  return (key, employerPage = false) =>
+    UNNAMED.test(key) ? undefined : (q.get(key, employerPage ? 1 : 0, since) as { id: string; location: string } | undefined);
 }
 
 /**

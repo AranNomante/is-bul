@@ -15,7 +15,7 @@ export interface EvalRow {
 export interface Gap {
   /** The requirement text, normalized by `normalizeReq`. */
   req: string;
-  /** Good-fit postings (score at or above the floor) where it is missing. */
+  /** Good-fit postings (score at or above the floor) where it is missing (or partial, as asked). */
   good: number;
   /** Of those, the ones where the posting requires it (`critical`). */
   critical: number;
@@ -29,16 +29,16 @@ export function normalizeReq(req: string): string {
 }
 
 /**
- * Requirements with status `missing`, counted once per posting: most good-fit postings first, then most critical among
+ * Requirements with status `missing` (or `partial`), counted once per posting: most good-fit postings first, then most critical among
  * them, then most postings overall, then by text.
  */
-export function rankGaps(rows: EvalRow[], minScore = GOOD_FIT_SCORE): Gap[] {
+export function rankGaps(rows: EvalRow[], minScore = GOOD_FIT_SCORE, status: 'missing' | 'partial' = 'missing'): Gap[] {
   const gaps = new Map<string, Gap>();
   for (const row of rows) {
     const good = row.score >= minScore;
     const seen = new Map<string, boolean>();
     for (const r of JSON.parse(row.requirements) as { req?: unknown; status?: unknown; critical?: unknown }[]) {
-      if (r?.status !== 'missing' || typeof r.req !== 'string') continue;
+      if (r?.status !== status || typeof r.req !== 'string') continue;
       const req = normalizeReq(r.req);
       if (req) seen.set(req, (seen.get(req) ?? false) || r.critical === true);
     }

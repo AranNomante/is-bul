@@ -1,0 +1,194 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { twinLookup } from './db.ts';
+import { dropReason, screen, type SkipReason } from './filter.ts';
+import { guard } from './guard.ts';
+import { dedupeKey, mergeLocations } from './text.ts';
+import type { Config, RawJob } from './types.ts';
+
+/** Sources whose posting URL is the employer's own page. */
+const EMPLOYER_PAGES = ['greenhouse', 'lever', 'ashby', 'websearch'];
+
+function transaction(db: DatabaseSync, fn: () => void): void {
+  // IMMEDIATE: a transaction that reads first and writes later fails at once, without waiting, when another command wrote in between.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    fn();
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+/**
+ * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder (`hasFolder`), no recorded event) that the
+ * pre-filter now drops: older than MAX_AGE_DAYS, a blocked company, an AI interview, a blocked country, or on-site in a Turkish
+ * city outside `onsiteCities`. They would only cost triage tokens. A posting still waiting for triage goes through the whole
+ * pre-filter again, so a change to the lanes or keywords in config.json reaches it: it moves to its new lane, or goes when no
+ * lane takes its title.
+ */
+export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: string) => boolean): string {
+  const rows = (
+    db
+      .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, lane_hint, relevance FROM jobs
+      WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)`)
+      .all() as unknown as {
+      id: string;
+      status: string;
+      source: RawJob['source'];
+      company: string;
+      title: string;
+      url: string;
+      description: string;
+      location: string;
+      remote: number | null;
+      posted_at: string | null;
+      lane_hint: string;
+      relevance: number;
+    }[]
+  ).map((r) => ({ ...r, remote: r.remote === null ? null : r.remote === 1 }));
+  const counts: Record<string, number> = {};
+  let moved = 0;
+  const delEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
+  const delJob = db.prepare('DELETE FROM jobs WHERE id = ?');
+  const setLane = db.prepare('UPDATE jobs SET lane_hint = ?, relevance = ? WHERE id = ?');
+  transaction(db, () => {
+    for (const r of rows) {
+      const job = { ...r, externalId: r.id, salary: null, postedAt: r.posted_at };
+      let reason: SkipReason | null;
+      if (r.status === 'new') {
+        const pf = screen(job, config);
+        reason = 'skip' in pf ? pf.skip : null;
+        if ('lane' in pf && (pf.lane !== r.lane_hint || pf.relevance !== r.relevance)) {
+          setLane.run(pf.lane, pf.relevance, r.id);
+          if (pf.lane !== r.lane_hint) moved++;
+        }
+      } else {
+        reason = dropReason(job, config);
+      }
+      // A tailored posting stays until the owner records what they did with it.
+      if (!reason || hasFolder(r.id)) continue;
+      delEval.run(r.id);
+      delJob.run(r.id);
+      counts[reason] = (counts[reason] ?? 0) + 1;
+    }
+  });
+  const parts = Object.entries(counts).map(([reason, k]) => `${k} ${reason}`);
+  return `${moved ? ` Moved to another lane: ${moved}.` : ''}${parts.length ? ` Removed from the database: ${parts.join(', ')}.` : ''}`;
+}
+
+/** Starts the source's minimum interval: after a fetch, and after a refusal (HTTP 403). */
+export function logFetch(db: DatabaseSync, sourceKey: string, ts: string): void {
+  db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
+    ON CONFLICT (source_key) DO UPDATE SET last_run = excluded.last_run`).run(sourceKey, ts);
+}
+
+/**
+ * Stores one source's postings: the integrity check, the pre-filter, then a new row, a filled-in description, or a twin
+ * row's extra city; a row without an employer link takes one from a later fetch or a twin. Prints the source's counts and
+ * returns how many postings are new.
+ */
+export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, jobs: RawJob[], ts: string): number {
+  const stored = db.prepare('SELECT description, status FROM jobs WHERE id = ?');
+  // The same role in another source, or in another city of the same source, is one row that lists the cities.
+  const twinOf = twinLookup(db, Date.parse(ts));
+  // The row is remote when one of its postings is, and on-site only when all are.
+  const addCity = db.prepare(`UPDATE jobs SET location = ?1,
+    remote = CASE WHEN remote = 1 OR ?2 = 1 THEN 1 WHEN remote = 0 AND ?2 = 0 THEN 0 END WHERE id = ?3`);
+  const touch = db.prepare('UPDATE jobs SET last_seen = ? WHERE id = ?');
+  // Never on a Himalayas posting (its API terms), nor over a link the owner gave.
+  const addLink = db.prepare(`UPDATE jobs SET apply_url = ?, apply_questions = ?
+    WHERE id = ? AND source IN ('freehire', 'linkedin') AND coalesce(apply_url, '') = ''`);
+  // A source may first store a short description and send the full one later (kariyer.net cards, then detail pages).
+  const fillIn = db.prepare('UPDATE jobs SET description = ?, posted_at = coalesce(?, posted_at), status = ?, flags = ? WHERE id = ?');
+  const dropEval = db.prepare('DELETE FROM evaluations WHERE job_id = ?');
+  const fill = (job: RawJob, status: string, id: string, flags: string[]): void => {
+    // A triage of the short text is stale: unless the owner has acted on the posting, it goes back to triage.
+    const retriage = status === 'new' || status === 'evaluated';
+    if (retriage) dropEval.run(id);
+    fillIn.run(job.description, job.postedAt, retriage ? 'new' : status, flags.join('; '), id);
+  };
+  const insert = db.prepare(`INSERT INTO jobs
+    (id, source, company, title, location, remote, url, description, salary, posted_at, dedupe_key, lane_hint, relevance, first_seen, last_seen, flags,
+      apply_url, apply_questions)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+
+  let kept = 0;
+  let fresh = 0;
+  let duplicates = 0;
+  let filled = 0;
+  const skipped: Partial<Record<SkipReason, number>> = {};
+  transaction(db, () => {
+    for (const raw of jobs) {
+      // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
+      const { job, flags } = guard(raw);
+      const id = `${job.source}:${job.externalId}`;
+      const old = stored.get(id) as { description: string; status: string } | undefined;
+      // Only a description that extends the stored one counts as filled in, not an edited one.
+      const longer = old !== undefined && job.description.length > old.description.length && job.description.startsWith(old.description);
+      const pf = screen(job, config);
+      if ('skip' in pf) {
+        skipped[pf.skip] = (skipped[pf.skip] ?? 0) + 1;
+        // A stored posting still gets the full text that rules it out, so `removeDropped` can delete it.
+        if (longer) fill(job, old.status, id, flags);
+        continue;
+      }
+      kept++;
+      const page = job.applyUrl ?? (EMPLOYER_PAGES.includes(job.source) ? job.url : null);
+      if (old) {
+        touch.run(ts, id);
+        if (page) addLink.run(page, job.applyQuestions ?? null, id);
+        if (longer) {
+          fill(job, old.status, id, flags);
+          filled++;
+        }
+        continue;
+      }
+      const key = dedupeKey(job.company, job.title);
+      const twin = twinOf(key, page !== null);
+      if (twin) {
+        touch.run(ts, twin.id);
+        if (page) addLink.run(page, job.applyQuestions ?? null, twin.id);
+        addCity.run(mergeLocations(twin.location, job.location), job.remote === null ? null : Number(job.remote), twin.id);
+        // A web search stored only the result's snippet: the posting's own text takes its place.
+        const { description, status } = stored.get(twin.id) as { description: string; status: string };
+        if (twin.id.startsWith('websearch:') && job.source !== 'websearch' && job.description.length > description.length) {
+          fill(job, status, twin.id, flags);
+        }
+        duplicates++;
+        continue;
+      }
+      insert.run(
+        id,
+        job.source,
+        job.company,
+        job.title,
+        job.location,
+        job.remote === null ? null : Number(job.remote),
+        job.url,
+        job.description,
+        job.salary,
+        job.postedAt,
+        key,
+        pf.lane,
+        pf.relevance,
+        ts,
+        ts,
+        flags.join('; '),
+        job.applyUrl ?? null,
+        job.applyQuestions ?? null,
+      );
+      fresh++;
+    }
+    logFetch(db, sourceKey, ts);
+  });
+  // Why the rest were left out, most first: a place out of reach, a title in no lane, too old and so on.
+  const why = Object.entries(skipped)
+    .sort((a, b) => b[1] - a[1])
+    .map(([reason, n]) => `${n} ${reason}`)
+    .join(', ');
+  console.log(
+    `${sourceKey}: ${jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}${why ? ` (left out: ${why})` : ''}`,
+  );
+  return fresh;
+}

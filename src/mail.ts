@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { guard } from './guard.ts';
 import { baseDomain } from './inbox.ts';
-import { blankComments, decodeEntities, hiddenParts, htmlText, OPEN_TAG, RAW_TEXT, stripHidden } from './html.ts';
+import { ATTRS, attribute, attributes, blankComments, decodeEntities, hiddenParts, htmlText, OPEN_TAG, RAW_TEXT, stripHidden } from './html.ts';
 import { norm } from './text.ts';
 
 export type { Hidden } from './html.ts';
@@ -30,7 +30,6 @@ export function visibleText(html: string): string {
   return mailText(stripHidden(html));
 }
 
-const ATTR_VALUE = /\s[\w:.-]+\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 // Declarations and processing instructions, which a page keeps out of sight like comments: <!DOCTYPE …>, <! …>, <?xml …>.
 const DECLARATION = /<!(?!--)([^>]*)>|<\?([^>]*)>/g;
 
@@ -46,7 +45,7 @@ function markupText(html: string): string {
     return ' ';
   });
   for (const m of src.matchAll(DECLARATION)) parts.push((m[1] ?? m[2]) as string);
-  for (const m of src.matchAll(OPEN_TAG)) for (const a of (m[2] as string).matchAll(ATTR_VALUE)) parts.push((a[1] ?? a[2]) as string);
+  for (const m of src.matchAll(OPEN_TAG)) parts.push(...attributes(m[2] as string).map(([, value]) => value));
   return decodeEntities(parts.join('\n'));
 }
 
@@ -76,14 +75,13 @@ export function plainOnly(plain: string, visible: string): string[] {
   return [...new Set(out)];
 }
 
-const LINK = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-const HREF = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+const LINK = new RegExp(String.raw`<a\b(${ATTRS})>([\s\S]*?)<\/a\s*>`, 'gi');
 const URL_TEXT = /^(?:https?:\/\/)?((?:[\w-]+\.)+[a-z]{2,})(?:[/?#]\S*)?$/i;
 const EMAIL_TEXT = /^[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})$/i;
 
 /** The host a link opens (http, https) or the domain it writes to (mailto), or null. */
 function linkTarget(href: string): { host: string; mail: boolean } | null {
-  const h = decodeEntities(href).trim();
+  const h = href.trim();
   if (/^mailto:/i.test(h)) {
     const domain = h.match(/@([^?>\s]+)/)?.[1];
     return domain ? { host: domain.toLowerCase(), mail: true } : null;
@@ -96,17 +94,11 @@ function linkTarget(href: string): { host: string; mail: boolean } | null {
   }
 }
 
-function hrefOf(attrs: string): string | null {
-  const m = attrs.match(HREF);
-  return m?.[1] ?? m?.[2] ?? null;
-}
-
 /** Links whose visible text is an address or a site other than the one they open or write to. */
 export function linkMismatches(html: string): string[] {
   const out: string[] = [];
   for (const m of blankComments(html).matchAll(LINK)) {
-    const href = hrefOf(m[1] as string);
-    const target = href ? linkTarget(href) : null;
+    const target = linkTarget(attribute(m[1] as string, 'href') ?? '');
     if (!target) continue;
     const text = mailText(m[2] as string).trim();
     const shown = (text.match(EMAIL_TEXT) ?? text.match(URL_TEXT))?.[1];
@@ -121,8 +113,7 @@ function linkHosts(html: string | undefined, plain: string | undefined): string[
   const hosts: string[] = [];
   if (html) {
     for (const m of blankComments(html).matchAll(LINK)) {
-      const href = hrefOf(m[1] as string);
-      const target = href ? linkTarget(href) : null;
+      const target = linkTarget(attribute(m[1] as string, 'href') ?? '');
       if (target) hosts.push(target.host);
     }
   } else if (plain) {
@@ -142,6 +133,12 @@ function listed(items: string[]): string {
 function guardFlags(text: string, where: string): string[] {
   if (!text.trim()) return [];
   return guard({ company: '', title: '', location: '', description: text, salary: null }).flags.map((f) => f.replace(/^([a-z-]+):/, `$1${where}:`));
+}
+
+/** The files' texts as the parts of one message, by file name: `.html` is the HTML part, any other plain text. Two of a kind are joined. */
+export function mailParts(files: string[], texts: string[]): { html?: string; plain?: string } {
+  const of = (html: boolean) => texts.filter((_, i) => /\.html?$/i.test(files[i] as string) === html).join('\n') || undefined;
+  return { html: of(true), plain: of(false) };
 }
 
 /** Every check on one message: its HTML part when it has one, and its plain-text part. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepLocation, laneHint, needsOtherLanguage, prefilter, screen } from '../src/filter.ts';
+import { keepLocation, laneHint, needsOtherLanguage, screen } from '../src/filter.ts';
 import { readFileSync } from 'node:fs';
 import type { Config, RawJob } from '../src/types.ts';
 
@@ -140,14 +140,14 @@ test('needsOtherLanguage flags titles that name a language the candidate does no
   assert.equal(needsOtherLanguage('İngilizce Bilen Müşteri Temsilcisi', ['turkish']), true);
 });
 
-test('prefilter drops easy-lane work in another language but keeps other lanes', () => {
+test('screen drops easy-lane work in another language but keeps other lanes', () => {
   const job = (title: string): RawJob => ({
     source: 'himalayas', externalId: '1', company: 'Acme', title, location: 'Worldwide', remote: true,
     url: 'https://example.com', description: '', salary: null, postedAt: null,
   });
-  assert.equal(prefilter(job('Customer Support Representative (Italian Desk)'), config), null);
-  assert.equal(prefilter(job('Turkish Language Specialist – AI Trainer'), config)?.lane, 'easy');
-  assert.equal(prefilter(job('Senior Backend Engineer (German speaking)'), config)?.lane, 'core');
+  assert.deepEqual(screen(job('Customer Support Representative (Italian Desk)'), config), { skip: 'language' });
+  assert.partialDeepStrictEqual(screen(job('Turkish Language Specialist – AI Trainer'), config), { lane: 'easy' });
+  assert.partialDeepStrictEqual(screen(job('Senior Backend Engineer (German speaking)'), config), { lane: 'core' });
 });
 
 test('screen names why a posting is left out', () => {

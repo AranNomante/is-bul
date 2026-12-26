@@ -1,6 +1,8 @@
-import { decodeEntities, stripHidden } from './html.ts';
+import { ANY_TAG, ATTRS, decodeEntities, LIST_ITEM, stripHidden } from './html.ts';
 
 export { decodeEntities };
+
+const PARAGRAPH = new RegExp(String.raw`<p\b${ATTRS}>`, 'gi');
 
 /**
  * Plain text from posting HTML, including Greenhouse's entity-escaped HTML. What a reader of the page does not see
@@ -9,12 +11,12 @@ export { decodeEntities };
  */
 export function htmlToText(html: string): string {
   const s = stripHidden(/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html)
-    .replace(/<(script|style|template)\b[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<p\b[^>]*>/gi, '\n\n')
+    .replace(LIST_ITEM, '\n- ')
+    .replace(PARAGRAPH, '\n\n')
     .replace(/<\/(p|div|h[1-6]|ul|ol|tr|table|section|article|blockquote|pre)>/gi, '\n')
-    .replace(/<[^>]+>/g, '');
+    .replace(ANY_TAG, '');
   return decodeEntities(s)
     .replace(/[ \t ]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
@@ -113,9 +115,12 @@ export function slug(s: string): string {
 
 const COMPANY_SUFFIX = /[,.]?\s+(inc|llc|ltd|limited|gmbh|corp|corporation|plc|b\.?v|s\.?a|srl|ab|oy|a\.?ş)\.?$/i;
 
+// `slug` drops the signs that tell C, C++ and C# apart.
+const LANGUAGE_SIGNS: [RegExp, string][] = [[/\bc\+\+/gi, 'c plus plus'], [/\b([cf])#/gi, '$1 sharp']];
+
 /** The same company and title from two sources count as one posting. */
 export const dedupeKey = (company: string, title: string): string =>
-  `${slug(company.trim().replace(COMPANY_SUFFIX, ''))}:${slug(title)}`;
+  `${slug(company.trim().replace(COMPANY_SUFFIX, ''))}:${slug(LANGUAGE_SIGNS.reduce((t, [re, name]) => t.replace(re, name), title))}`;
 
 /** Adds a city to a stored location list ("; " separated) unless it is there already, ignoring case. */
 export function mergeLocations(stored: string, incoming: string): string {

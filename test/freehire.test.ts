@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import { keepLocation } from '../src/filter.ts';
-import { boardPage, morePages, toRawJob } from '../src/sources/freehire.ts';
+import { boardPage, fetchFreehire, morePages, toRawJob } from '../src/sources/freehire.ts';
+import { fetchHimalayas } from '../src/sources/himalayas.ts';
+import type { Config } from '../src/types.ts';
 import { aliveRequest, judgeAlive } from '../src/sources/alive.ts';
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
 
 test('a freehire posting in Turkey keeps its city and falls back to the freehire page', () => {
   const job = toRawJob({
@@ -97,4 +104,55 @@ test('freehire reads another page only after a full one that meta.total goes pas
   assert.equal(morePages(50, 2, 250), false);
   assert.equal(morePages(100, 1, 200), false);
   assert.equal(morePages(100, 0), true);
+});
+
+test('freehire and Himalayas keep the postings read before a request failed, and fail when there are none', async () => {
+  let n = 0;
+  const answer = (failAt: number, body: () => unknown) => {
+    n = 0;
+    globalThis.fetch = (async () => (++n >= failAt ? new Response('', { status: 403 }) : Response.json(body()))) as typeof fetch;
+  };
+  const config = { freehireSearches: ['a', 'b', 'c'], himalayasQueries: ['a', 'b', 'c'] } as Config;
+
+  const freehire = () => ({ data: [{ public_slug: `job-${n}`, title: 'Backend Engineer', company: 'Acme' }] });
+  answer(4, freehire);
+  assert.equal((await fetchFreehire(config)).length, 3);
+  assert.ok(n <= 6, 'each scope stops at the failure');
+  answer(1, freehire);
+  await assert.rejects(fetchFreehire(config), { cause: 403 });
+
+  const himalayas = () => ({ jobs: [{ title: 'Backend Engineer', companyName: 'Acme', companySlug: 'acme', guid: `https://x.test/${n}`, applicationLink: 'https://x.test' }] });
+  answer(2, himalayas);
+  assert.equal((await fetchHimalayas(config)).length, 1);
+  assert.equal(n, 2);
+  answer(1, himalayas);
+  await assert.rejects(fetchHimalayas(config), { cause: 403 });
+});
+
+test('a search freehire or Himalayas turns down is left out, and the ones after it still run', async () => {
+  const asked = new Set<string>();
+  globalThis.fetch = (async (url: string) => {
+    const { host, searchParams } = new URL(url);
+    const q = searchParams.get('q') as string;
+    asked.add(q);
+    if (q === 'bad') return new Response('', { status: 400 });
+    return Response.json(host === 'himalayas.app'
+      ? { jobs: [{ title: 'Backend Engineer', companyName: 'Acme', companySlug: 'acme', guid: `https://x.test/${q}`, applicationLink: 'https://x.test' }] }
+      : { data: [{ public_slug: q, title: 'Backend Engineer', company: 'Acme' }] });
+  }) as typeof fetch;
+  const queries = ['a', 'bad', 'c'];
+  const config = { freehireSearches: queries, himalayasQueries: queries } as Config;
+  for (const run of [fetchFreehire, fetchHimalayas]) {
+    asked.clear();
+    assert.equal((await run(config)).length, 2);
+    assert.deepEqual([...asked], queries);
+  }
+  await assert.rejects(fetchHimalayas({ himalayasQueries: ['bad'] } as Config), { cause: 400 });
+});
+
+test('freehire reports a refusal, whichever search fails after it', async () => {
+  let n = 0;
+  globalThis.fetch = (async () => new Response('', { status: n++ ? 400 : 403 })) as typeof fetch;
+  await assert.rejects(fetchFreehire({ freehireSearches: ['a'] } as Config), { cause: 403 });
+  assert.ok(n > 1, 'the scopes run side by side');
 });

@@ -1,4 +1,4 @@
-import { getJson } from '../http.ts';
+import { badRequest, getJson } from '../http.ts';
 import { htmlToText, toIso } from '../text.ts';
 import type { Config, RawJob } from '../types.ts';
 
@@ -124,9 +124,13 @@ export function morePages(got: number, page: number, total?: number): boolean {
 // Terms: without an API plan, for personal and non-commercial use; robots.txt disallows /api/v1/go/, never requested.
 export async function fetchFreehire(config: Config): Promise<RawJob[]> {
   const jobs = new Map<string, RawJob>();
+  // A search the site turns down is left out; any other failure ends the run, in every scope. The postings read so far are kept.
+  let failed: Error | undefined;
+  let stopped = false;
   const search = async (scope: Record<string, string>): Promise<void> => {
     for (const q of (config.freehireSearches ?? []).slice(0, MAX_QUERIES)) {
       for (let page = 0; page < MAX_PAGES; page++) {
+        if (stopped) return;
         const params = new URLSearchParams({
           q,
           ...scope,
@@ -135,7 +139,15 @@ export async function fetchFreehire(config: Config): Promise<RawJob[]> {
           offset: String(page * PAGE_SIZE),
           description_format: 'html',
         });
-        const res = await getJson<{ data?: FreehireJob[]; meta?: { total?: number } }>(`${BASE}/api/v1/agent/jobs/search?${params}`);
+        let res: { data?: FreehireJob[]; meta?: { total?: number } };
+        try {
+          res = await getJson(`${BASE}/api/v1/agent/jobs/search?${params}`);
+        } catch (e) {
+          if (!stopped) failed = e as Error;
+          stopped ||= !badRequest(e);
+          console.warn(`freehire: "${q}" failed (${(e as Error).message}); ${stopped ? 'no more requests this run' : 'search left out'}`);
+          break;
+        }
         const data = res.data ?? [];
         for (const j of data) if (!jobs.has(j.public_slug)) jobs.set(j.public_slug, toRawJob(j));
         if (!morePages(data.length, page, res.meta?.total)) break;
@@ -144,5 +156,6 @@ export async function fetchFreehire(config: Config): Promise<RawJob[]> {
   };
   // Side by side, the scopes of 12 queries send about 220 requests in all, under the 300 a minute keyless use allows.
   await Promise.all(SCOPES.map(search));
+  if (failed && !jobs.size) throw failed;
   return [...jobs.values()];
 }

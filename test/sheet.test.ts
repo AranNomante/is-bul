@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -37,7 +37,7 @@ test('applySheet lists the files as links, the form page, the missing PDFs and t
       'Upload: [Ada-Lovelace-CV.pdf](out/ashby_acme_1/Ada-Lovelace-CV.pdf)',
       'To edit: [cv.md](out/ashby_acme_1/cv.md), [cover-letter.md](out/ashby_acme_1/cover-letter.md)',
       'To read: [form.md](out/ashby_acme_1/form.md), [notes.md](out/ashby_acme_1/notes.md)',
-      'Missing: the cover letter PDF; make them with node src/cli.ts pdf ashby:acme:1',
+      'Missing or out of date: the cover letter PDF; make them with node src/cli.ts pdf ashby:acme:1',
     ]);
     const text = lines.join('\n');
     assert.match(text, /--- form\.md\nCover letter: optional\./);
@@ -77,7 +77,7 @@ test('sheetFiles writes the sheet with links relative to the folder and keeps a 
     const { markdown, brief } = sheetFiles(folder, 'out/ashby_acme_1', job);
     assert.match(markdown, /^Acme - Backend Engineer\n/);
     assert.doesNotMatch(markdown, /Folder:/);
-    assert.match(markdown, /Missing: the cover letter PDF; make them with node src\/cli\.ts pdf ashby:acme:1/);
+    assert.match(markdown, /Missing or out of date: the cover letter PDF; make them with node src\/cli\.ts pdf ashby:acme:1/);
     assert.match(markdown, /Upload: \[Ada-Lovelace-CV\.pdf\]\(\.\/Ada-Lovelace-CV\.pdf\)/);
     assert.match(markdown, /## Email, to send from your own mail\nTo: hr@acme\.example/);
     // Answers only: no obvious fields, statements, file links to edit or check lists.
@@ -88,7 +88,7 @@ test('sheetFiles writes the sheet with links relative to the folder and keeps a 
       'Apply at: https://jobs.ashbyhq.com/acme/1',
       'Form: https://jobs.ashbyhq.com/acme/1/application',
       'Upload: [Ada-Lovelace-CV.pdf](out/ashby_acme_1/Ada-Lovelace-CV.pdf)',
-      'Missing: the cover letter PDF; make them with node src/cli.ts pdf ashby:acme:1',
+      'Missing or out of date: the cover letter PDF; make them with node src/cli.ts pdf ashby:acme:1',
       'Email: to hr@acme.example, subject "Application: Backend Engineer"',
       'What to send: Upload the CV at https://jobs.ashbyhq.com/acme/1/application.',
       'Assumed, check these: Favourite tool (required, assumed)',
@@ -102,7 +102,7 @@ test('sheetFiles writes the sheet with links relative to the folder and keeps a 
 test('sheetFiles keeps the pdf command of a folder that is no stored posting runnable from the repository root', () => {
   withFolder('general', { 'cv.md': '# Ada' }, (folder) => {
     const { markdown } = sheetFiles(folder, 'out/general');
-    assert.match(markdown, /Missing: the CV PDF; make them with node src\/cli\.ts pdf out\/general/);
+    assert.match(markdown, /Missing or out of date: the CV PDF; make them with node src\/cli\.ts pdf out\/general/);
   });
 });
 
@@ -137,5 +137,25 @@ test('sheetFiles fills contact answers and drops source notes and owner markers'
     const known = sheetFiles(folder, 'out/ashby_acme_2', job, { github: 'github.com/ada' }, true).markdown;
     assert.match(known, /Nothing to answer beyond the usual fields\.\nGitHub: github\.com\/ada\n$/);
     assert.doesNotMatch(known, /Node\.js/);
+  });
+});
+
+test('a PDF or email older than its Markdown is not offered to send', () => {
+  const files = { 'cv.md': '# Ada', 'Ada-Lovelace-CV.pdf': '%PDF', 'cover-letter.md': 'Dear Acme', 'Ada-Lovelace-Cover-Letter.pdf': '%PDF', 'email.md': 'To: hr@acme.example', 'email.txt': 'To: hr@acme.example\n\nOLD' };
+  withFolder('ashby_acme_1', files, (folder) => {
+    const at = (file: string, second: number) => utimesSync(join(folder, file), second, second);
+    const sources = ['cv.md', 'cover-letter.md', 'email.md'];
+    for (const f of sources) at(f, 100);
+    for (const f of ['Ada-Lovelace-CV.pdf', 'Ada-Lovelace-Cover-Letter.pdf', 'email.txt']) at(f, 200);
+    const both = () => {
+      const { markdown, brief } = sheetFiles(folder, 'out/ashby_acme_1', job);
+      return [applySheet(folder, 'out/ashby_acme_1', job).join('\n'), `${markdown}${brief.join('\n')}`];
+    };
+    for (const text of both()) assert.match(text, /Upload: \[Ada-Lovelace-CV\.pdf\].*\[Ada-Lovelace-Cover-Letter\.pdf\][\s\S]*OLD/);
+    for (const f of sources) at(f, 300);
+    for (const text of both()) {
+      assert.doesNotMatch(text, /Upload|OLD/);
+      assert.match(text, /Missing or out of date: the CV PDF, the cover letter PDF, email\.txt; make them with node src\/cli\.ts pdf ashby:acme:1/);
+    }
   });
 });

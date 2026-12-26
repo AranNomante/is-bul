@@ -1,9 +1,11 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { openDb } from '../db.ts';
-import { keepLocation, laneHint, onsiteElsewhere, ownCities } from '../filter.ts';
-import { getText } from '../http.ts';
-import { decodeEntities, htmlToText, norm } from '../text.ts';
-import type { Config, Lane, RawJob } from '../types.ts';
+import { twinLookup } from '../db.ts';
+import { LANES } from '../evals.ts';
+import { laneHint, screen } from '../filter.ts';
+import { badRequest, getText } from '../http.ts';
+import { decodeEntities, dedupeKey, htmlToText, norm } from '../text.ts';
+import type { Config, RawJob } from '../types.ts';
 
 const BASE = 'https://www.kariyer.net';
 
@@ -21,8 +23,7 @@ const MAX_PAGES = 5;
 const REQUEST_BUDGET = 70;
 const MAX_LIST_PAGES = 40;
 const DISALLOWED = /\/filtre|[?&](ckw|v)=/;
-const PAUSE_MS = 3000;
-const LANE_ORDER: Lane[] = ['core', 'diploma', 'easy'];
+export const PAUSE_MS = 3000;
 
 export interface KariyerCard {
   id: string;
@@ -108,12 +109,13 @@ function toRawJob(c: KariyerCard, detail?: { description: string; postedAt: stri
 }
 
 // Personal, non-commercial use only (kariyer.net Genel Koşullar); link back to the posting; keep volume low.
-export async function fetchKariyer(config: Config): Promise<RawJob[]> {
+export async function fetchKariyer(config: Config, db: DatabaseSync): Promise<RawJob[]> {
   const searches = config.kariyerSearches.slice(0, MAX_SEARCHES);
   const bad = searches.find((p) => !p.startsWith('/is-ilanlari') || DISALLOWED.test(p));
   if (bad) throw new Error(`kariyer.net: search path "${bad}" is outside what robots.txt allows`);
   const cards = new Map<string, KariyerCard>();
   let requests = 0;
+  let failed: Error | undefined;
   let refused = false;
   lists: for (const path of searches) {
     let firstPage = 0;
@@ -124,11 +126,13 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
       try {
         list = parseKariyerList(await getText(BASE + pageUrl(path, page)));
       } catch (e) {
-        if (!cards.size) throw e;
-        // Usually the bot check: no more requests this run, the cards so far are kept.
-        console.warn(`kariyer: ${path} page ${page} failed (${(e as Error).message}); no more requests this run`);
-        refused = true;
-        break lists;
+        failed = e as Error;
+        // A search the site turns down is left out. Any other failure is usually the bot check: no more requests this run,
+        // the cards so far are kept.
+        refused = !badRequest(e);
+        console.warn(`kariyer: ${path} page ${page} failed (${failed.message}); ${refused ? 'no more requests this run' : 'search left out'}`);
+        if (refused) break lists;
+        break;
       }
       const before = cards.size;
       for (const c of list) if (!cards.has(c.id)) cards.set(c.id, c);
@@ -137,23 +141,22 @@ export async function fetchKariyer(config: Config): Promise<RawJob[]> {
       if (cards.size === before || list.length < firstPage) break;
     }
   }
-  if (!cards.size) throw new Error('kariyer.net: no job cards on any search page (layout changed, or blocked)');
+  if (!cards.size) throw failed ?? new Error('kariyer.net: no job cards on any search page (layout changed, or blocked)');
 
   const jobs = [...cards.values()].map((c) => toRawJob(c));
-  // Lists carry no description, so fetch details for new postings the pre-filter would keep (on-site in a city the owner
-  // does not accept is not one), then for stored
-  // postings that still have card text only (fetch fills those in); core lane first, then remote or in the home city.
+  // Lists carry no description, so fetch details for new postings the pre-filter would keep and no stored posting repeats,
+  // then for stored postings that still have card text only (fetch fills those in); core lane first, then remote or in the home city.
   // A stored description without a blank line is card text only: toRawJob adds the detail after one.
-  const db = openDb();
   const rows = db.prepare("SELECT id, description, status FROM jobs WHERE source = 'kariyer'").all() as { id: string; description: string; status: string }[];
-  db.close();
+  const twinOf = twinLookup(db);
+  const known = new Set(jobs.filter((j) => twinOf(dedupeKey(j.company, j.title))));
   const stored = new Map(rows.map((r) => [r.id, !r.description.includes('\n\n') && !['skipped', 'rejected', 'closed'].includes(r.status)]));
   const stub = (j: RawJob): boolean | undefined => stored.get(`kariyer:${j.externalId}`);
   const home = norm(config.homeCity);
   const rank = (j: RawJob): number =>
-    (stub(j) ? 10 : 0) + LANE_ORDER.indexOf(laneHint(j.title, config) as Lane) * 2 + (j.remote || norm(j.location).includes(home) ? 0 : 1);
+    (stub(j) ? 10 : 0) + LANES.indexOf(laneHint(j.title, config) as string) * 2 + (j.remote || norm(j.location).includes(home) ? 0 : 1);
   const wanted = jobs
-    .filter((j) => keepLocation(j.location, j.remote, ownCities(config)) && !onsiteElsewhere(j, config.onsiteCities) && laneHint(j.title, config) && stub(j) !== false)
+    .filter((j) => 'lane' in screen(j, config) && (stub(j) ?? !known.has(j)))
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, refused ? 0 : REQUEST_BUDGET - requests);
   for (const job of wanted) {

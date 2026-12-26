@@ -1,19 +1,18 @@
+import { LANES } from './evals.ts';
 import { escapeRe, norm, relevance, words } from './text.ts';
 import type { BlockedCountry, Config, Lane, RawJob } from './types.ts';
-
-const LANE_ORDER: Lane[] = ['core', 'diploma', 'easy'];
 
 /** Title rules from config.json: per lane, regex alternatives matched as whole words; `excludeTitles` drops a title first. */
 export type LaneRules = Pick<Config, 'lanes' | 'excludeTitles'>;
 
-const compiled = new WeakMap<LaneRules, { lanes: [Lane, RegExp][]; exclude: RegExp }>();
-function compile(rules: LaneRules): { lanes: [Lane, RegExp][]; exclude: RegExp } {
+const compiled = new WeakMap<LaneRules, { lanes: [Lane, RegExp][]; exclude: RegExp | null }>();
+function compile(rules: LaneRules): { lanes: [Lane, RegExp][]; exclude: RegExp | null } {
   let c = compiled.get(rules);
   if (!c) {
     c = {
-      // A lane with no terms is turned off: an empty alternation would match every title.
-      lanes: LANE_ORDER.filter((lane) => rules.lanes[lane].length > 0).map((lane) => [lane, words(rules.lanes[lane].join('|'))]),
-      exclude: words(rules.excludeTitles.join('|')),
+      // A lane with no terms is turned off, and no `excludeTitles` drops nothing: an empty alternation matches nearly every title.
+      lanes: (LANES as Lane[]).filter((lane) => rules.lanes[lane].length > 0).map((lane) => [lane, words(rules.lanes[lane].join('|'))]),
+      exclude: rules.excludeTitles.length ? words(rules.excludeTitles.join('|')) : null,
     };
     compiled.set(rules, c);
   }
@@ -52,7 +51,7 @@ export function laneHint(title: string, rules: LaneRules, extra = ''): Lane | nu
   const { lanes, exclude } = compile(rules);
   const match = (text: string): Lane | undefined => lanes.find(([, re]) => re.test(text))?.[0];
   const t = norm(title);
-  if (exclude.test(t)) return null;
+  if (exclude?.test(t)) return null;
   if (AI_GIG.test(t)) return lanes.some(([lane]) => lane === 'easy') ? 'easy' : null;
   return match(t) ?? match(norm(extra)) ?? null;
 }
@@ -165,16 +164,22 @@ export function hasAiInterview(description: string): boolean {
 const ABROAD = String.raw`(?:the )?(?:eu|e\.u\.|european union|eea|uk|u\.k\.|united kingdom|us|u\.s\.|usa|united states|canada|germany|poland|france|spain|portugal|italy|netherlands|ireland|switzerland|romania|australia|india|israel|brazil|greece|denmark|sweden|norway|finland|austria|belgium|czechia|czech republic|hungary|bulgaria|ukraine|serbia|croatia|estonia|latvia|lithuania)`;
 // A demand for the right to work, residence or citizenship there. Of 43 stored postings it matched, triage had rated none eligible
 // (of 380 eligible ones, 2026-12-17).
-const FOREIGN_PERMIT = words(
+const FOREIGN_PERMIT = new RegExp(words(
   String.raw`(?:authori[sz]ed|eligible|permitted|entitled|right|authori[sz]ation|permit|eligibility) to work in ${ABROAD}|${ABROAD} (?:work (?:permit|authori[sz]ation|visa)|citizen(?:ship)?|residency|residence|passport)|(?:must|should|need to|required to|are you) (?:be |currently )*(?:based|located|resid(?:e|ing)|living|live) in ${ABROAD}(?! ?(?:time|or (?:europe|emea|turkey)))`,
-);
+), 'gu');
 const NEGATED = /(?:\b(?:no|not|without)|n['’]t)\b[^.;?!]{0,25}$/;
 
 /** Whether a posting or a form question asks for the right to work, residence or citizenship in a country other than Turkey. */
 export function needsForeignPermit(text: string): boolean {
-  const t = norm(text).replace(/\s+/g, ' ');
-  const at = t.search(FOREIGN_PERMIT);
-  return at >= 0 && !NEGATED.test(t.slice(0, at));
+  // A new line ends a sentence too: a heading or a list item often has no full stop.
+  const t = norm(text).replace(/\s*\n\s*/g, '. ').replace(/\s+/g, ' ');
+  let waived = -1;
+  for (const m of t.matchAll(FOREIGN_PERMIT)) {
+    // A "no" holds for the rest of its sentence: "no US work permit or EU citizenship needed".
+    if (!NEGATED.test(t.slice(0, m.index)) && (waived < 0 || /[.;?!] /.test(t.slice(waived, m.index)))) return true;
+    waived = m.index + m[0].length;
+  }
+  return false;
 }
 
 /** Whether the location names a country on `blockedCountries`, or one of its aliases, as whole words. */
@@ -222,9 +227,4 @@ export function screen(job: RawJob, config: FilterConfig, now = Date.now()): { l
   if (!lane) return { skip: 'title' };
   if (lane === 'easy' && needsOtherLanguage(job.title, config.languages)) return { skip: 'language' };
   return { lane, relevance: relevance(job.title, job.description, config.keywords) };
-}
-
-export function prefilter(job: RawJob, config: FilterConfig, now = Date.now()): { lane: Lane; relevance: number } | null {
-  const r = screen(job, config, now);
-  return 'skip' in r ? null : r;
 }

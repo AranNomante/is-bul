@@ -93,3 +93,10 @@ test('hiringEmail finds the address a posting takes applications at, and no othe
   assert.equal(hiringEmail('Our demo user is test@acme.example.'), null);
   assert.equal(hiringEmail('No address here.'), null);
 });
+
+test('htmlToText decodes the named entities mail and postings use', () => {
+  assert.equal(
+    htmlToText('We&rsquo;re &ldquo;Acme&rdquo; &mdash; Node&hellip; &Ccedil;a&ccedil; &AMP; &unknown;'),
+    'We’re “Acme” — Node… Çaç & &unknown;',
+  );
+});

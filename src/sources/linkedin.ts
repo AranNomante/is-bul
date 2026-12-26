@@ -1,8 +1,10 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { openDb } from '../db.ts';
-import { keepLocation, laneHint, ownCities } from '../filter.ts';
-import { getText } from '../http.ts';
-import { decodeEntities, htmlToText, toIso } from '../text.ts';
+import { twinLookup } from '../db.ts';
+import { LANES } from '../evals.ts';
+import { laneHint, screen } from '../filter.ts';
+import { badRequest, getText } from '../http.ts';
+import { decodeEntities, dedupeKey, htmlToText, toIso } from '../text.ts';
 import type { Config, LinkedinSearch, RawJob } from '../types.ts';
 
 const BASE = 'https://www.linkedin.com';
@@ -11,7 +13,7 @@ const BASE = 'https://www.linkedin.com';
  * posting's page with its description. Both answer 429 often; `request` retries with backoff (owner decision
  * 2026-12-11). A run reads at most MAX_SEARCHES searches, each until a page comes back short (at most MAX_PAGES), and
  * at most MAX_DETAILS detail pages, 3 s apart (owner decision 2026-12-15), and stops at the first request that still
- * fails. LinkedIn's terms ban automated access: personal use only.
+ * fails, but for a search the site turns down (400, 404 or 422), which it leaves out. LinkedIn's terms ban automated access: personal use only.
  */
 const MAX_SEARCHES = 12;
 const MAX_PAGES = 10;
@@ -87,9 +89,10 @@ function toRawJob(c: LinkedinCard, remote: boolean, description = ''): RawJob {
   };
 }
 
-export async function fetchLinkedin(config: Config): Promise<RawJob[]> {
+export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<RawJob[]> {
   const jobs = new Map<string, RawJob>();
   let first = true;
+  let failed: Error | undefined;
   let refused = false;
   search: for (const s of (config.linkedinSearches ?? []).slice(0, MAX_SEARCHES)) {
     for (let page = 0; page < MAX_PAGES; page++) {
@@ -99,18 +102,26 @@ export async function fetchLinkedin(config: Config): Promise<RawJob[]> {
       try {
         cards = parseLinkedinCards(await getText(searchUrl(s, page)));
       } catch (e) {
-        console.warn(`linkedin: search "${s.keywords}" failed (${(e as Error).message}); no more requests this run`);
-        refused = true;
-        break search;
+        failed = e as Error;
+        // A search the site turns down is left out; any other failure means LinkedIn is limiting this run.
+        refused = !badRequest(e);
+        console.warn(`linkedin: search "${s.keywords}" failed (${failed.message}); ${refused ? 'no more requests this run' : 'search left out'}`);
+        if (refused) break search;
+        break;
       }
       for (const c of cards) if (!jobs.has(c.id)) jobs.set(c.id, toRawJob(c, !!s.remote));
       if (cards.length < 10) break;
     }
   }
+  if (failed && !refused && !jobs.size) throw failed;
   if (!jobs.size) return [];
-  const db = openDb();
   const stored = new Set((db.prepare("SELECT id FROM jobs WHERE source = 'linkedin' AND description != ''").all() as { id: string }[]).map((r) => r.id));
-  db.close();
+  const twinOf = twinLookup(db);
+  for (const j of jobs.values()) {
+    const id = `linkedin:${j.externalId}`;
+    // The same role stored from another source or city: its text is there already.
+    if ((twinOf(dedupeKey(j.company, j.title))?.id ?? id) !== id) stored.add(id);
+  }
   // Only postings with their text are returned: a card alone would be triaged on its title, then again once the text
   // comes. Cards left without text this run come back in a later search. Stored ones are returned to mark them seen.
   const withText = (): RawJob[] => [...jobs.values()].filter((j) => j.description || stored.has(`linkedin:${j.externalId}`));
@@ -118,10 +129,10 @@ export async function fetchLinkedin(config: Config): Promise<RawJob[]> {
   if (refused) return withText();
 
   // Cards carry no description: fetch it for new postings the pre-filter would keep, core lane first.
-  const order = ['core', 'diploma', 'easy'];
+  const lane = (j: RawJob): number => LANES.indexOf(laneHint(j.title, config) as string);
   const wanted = [...jobs.values()]
-    .filter((j) => !stored.has(`linkedin:${j.externalId}`) && keepLocation(j.location, j.remote, ownCities(config)) && laneHint(j.title, config))
-    .sort((a, b) => order.indexOf(laneHint(a.title, config) as string) - order.indexOf(laneHint(b.title, config) as string))
+    .filter((j) => !stored.has(`linkedin:${j.externalId}`) && 'lane' in screen(j, config))
+    .sort((a, b) => lane(a) - lane(b))
     .slice(0, MAX_DETAILS);
   for (const job of wanted) {
     await sleep(PAUSE_MS);

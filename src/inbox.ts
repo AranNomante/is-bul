@@ -19,7 +19,7 @@ export interface Applied {
   estimated: boolean;
   /** Gmail's `after:` date, YYYY/MM/DD: the day before `applied`, since Gmail reads dates in its own time zone. */
   after: string;
-  /** The posting URL's host. */
+  /** The host of the posting's page: the employer's own when it is known. */
   host: string;
   /** The company's token in the posting URL (Greenhouse, Lever, Ashby board; Himalayas company), or null. */
   token: string | null;
@@ -97,8 +97,8 @@ export function matchHints(
  */
 export function appliedPostings(db: DatabaseSync, outDir: (id: string) => string): Applied[] {
   const rows = db
-    .prepare(`SELECT j.id, j.source, j.company, j.title, j.status, j.url, j.description, j.applied_at IS NULL AS estimated,
-        substr(COALESCE(j.applied_at, e.evaluated_at, j.first_seen), 1, 10) AS applied
+    .prepare(`SELECT j.id, j.source, j.company, j.title, j.status, coalesce(nullif(j.apply_url, ''), j.url) AS url, j.description, j.applied_at IS NULL AS estimated,
+        date(COALESCE(j.applied_at, e.evaluated_at, j.first_seen), 'localtime') AS applied
       FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
       WHERE j.status IN (${AWAITING.map(() => '?').join(', ')})
       ORDER BY applied, j.id`)

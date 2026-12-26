@@ -24,6 +24,7 @@ test('rankGaps counts missing requirements per posting, good fit first, then cri
     { req: 'rust', good: 1, critical: 1, total: 2 },
     { req: 'terraform', good: 0, critical: 0, total: 2 },
   ]);
+  assert.deepEqual(rankGaps(rows, 45, 'partial'), [{ req: 'go', good: 1, critical: 1, total: 1 }]);
   assert.equal(GOOD_FIT_SCORE, 45);
 });
 

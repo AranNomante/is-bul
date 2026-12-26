@@ -56,7 +56,7 @@ export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boole
   const markEvaluated = db.prepare(`UPDATE jobs SET status = 'evaluated' WHERE id = ? AND status = 'new'`);
   const errors: string[] = [];
   const ids: string[] = [];
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     items.forEach((item, i) => {
       const problem = validate(item);

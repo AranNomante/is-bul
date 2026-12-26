@@ -12,7 +12,7 @@ The commands are the skills in `.claude/skills/`; each `SKILL.md` holds its proc
 
 - `src/sources/`: one adapter per source, each returning `RawJob[]` (`src/types.ts`); `src/sources/index.ts` lists them with their minimum fetch interval.
 - `src/filter.ts`: the cheap pre-filter. Nothing reaches a model without passing it, and `fetch` deletes stored postings it now drops that the owner has not acted on. `src/guard.ts`: the integrity check before it (invisible characters, lines addressed to an AI); flagged postings wait for the owner's yes.
-- `src/db.ts`: SQLite through `node:sqlite`, in `data/isbul.db`: `jobs`, `evaluations`, `fetch_log`, `events`. An older database gets new columns with no row changed. `src/evals.ts`: evaluation checks and saving.
+- `src/db.ts`: SQLite through `node:sqlite`, in `data/isbul.db`: `jobs`, `evaluations`, `fetch_log`, `events`. An older database gets new columns with no row changed, except `dedupe_key`, made again once in 0.13.1. `src/store.ts`: storing what `fetch` brings, and deleting what the pre-filter now drops. `src/evals.ts`: evaluation checks and saving.
 - `src/ai.ts`: the agents of `.claude/agents/` as API calls to another AI platform. Only the prompt decides which files an agent reads and writes, so keep its `Label: path.` form in the skills.
 - `src/cli.ts`: the commands; the other modules are named for what they serve (`pdf`, `sheet`, `list`, `report`, `upskill`, `inbox`, `mail`, `html`, `outcome`, `text`).
 - `config.json` (gitignored; shape in `config.example.json` and `src/types.ts`): everything about the candidate the code needs. Its `contact` is read only by `pdf`, `sheet --save`, `outcome --silent` and `filler`, and never passed to a subagent.
