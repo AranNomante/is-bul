@@ -1,3 +1,4 @@
+import { widenLocation } from '../filter.ts';
 import { badRequest, getJson } from '../http.ts';
 import { htmlToText, toIso } from '../text.ts';
 import type { Config, RawJob } from '../types.ts';
@@ -99,17 +100,20 @@ function location(j: FreehireJob): string {
 }
 
 export function toRawJob(j: FreehireJob): RawJob {
+  const remote = j.work_mode ? j.work_mode === 'remote' : null;
+  const description = htmlToText(j.description ?? '');
   return {
     source: 'freehire',
     externalId: j.public_slug,
     company: j.company,
     title: j.title,
-    location: location(j),
-    remote: j.work_mode ? j.work_mode === 'remote' : null,
+    // freehire tags many remote postings with the employer's country only.
+    location: widenLocation(location(j), remote, description),
+    remote,
     url: j.url || `${BASE}/jobs/${j.public_slug}`,
     applyUrl: j.url || boardPage(j),
     applyQuestions: j.apply_questions ?? null,
-    description: htmlToText(j.description ?? ''),
+    description,
     salary: salary(j.enrichment),
     postedAt: toIso(j.posted_at),
   };

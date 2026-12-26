@@ -63,6 +63,61 @@ test('fetchLinkedin asks for the text of new postings only', async () => {
   assert.deepEqual(jobs.map((j) => [j.externalId, j.description]), [['1', ''], ['3', 'Build APIs.']]);
 });
 
+test('fetchLinkedin reads a remote posting listed under another country once, and keeps it only when its text opens it wider', async () => {
+  const card = (id: string) => `<li><div data-entity-urn="urn:li:jobPosting:${id}">
+    <h3 class="base-search-card__title">Backend Engineer</h3><h4 class="base-search-card__subtitle">Company ${id}</h4>
+    <span class="job-search-card__location">${id === '6' ? 'Turkey' : 'Spain'}</span></div></li>`;
+  const texts: Record<string, string> = { 4: 'Remote within Spain.', 5: 'Open to candidates from any location.', 6: 'Build APIs.' };
+  const d = openDb(':memory:');
+  const run = async (remote: boolean) => {
+    asked = [];
+    let lists = 0;
+    globalThis.fetch = (async (url: string) => {
+      const id = url.match(/jobPosting\/(\d+)/)?.[1];
+      if (id) asked.push(id);
+      return new Response(id ? `<div class="show-more-less-html__markup">${texts[id]}</div>` : lists++ ? '' : ['4', '5', '6'].map(card).join(''));
+    }) as typeof fetch;
+    const c = { ...config, linkedinSearches: [{ keywords: 'x', location: 'EMEA', remote }] };
+    storeJobs(d, c, 'linkedin', await fetchLinkedin(c, d), new Date().toISOString());
+    return asked;
+  };
+  const rows = () => d.prepare('SELECT id, location, last_seen FROM jobs ORDER BY id').all() as { id: string; location: string; last_seen: string }[];
+  // Without LinkedIn's remote filter the country stands.
+  assert.deepEqual(await run(false), ['6']);
+  assert.deepEqual(await run(true), ['4', '5']);
+  assert.deepEqual(rows().map((r) => [r.id, r.location]), [
+    ['linkedin:5', "Spain; is-bul's reading: open to Europe or anywhere"],
+    ['linkedin:6', 'Turkey'],
+  ]);
+  // The next run asks for neither again, and still counts the kept one as seen.
+  d.prepare("UPDATE jobs SET last_seen = '2026-01-01'").run();
+  assert.deepEqual(await run(true), []);
+  assert.ok(rows().every((r) => r.last_seen > '2026-01-01'));
+});
+
+test('fetchLinkedin reads the newest postings first when there are more than a run reads', async () => {
+  // 61 cards, the oldest first; a run reads 60.
+  const day = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+  const cards = Array.from({ length: 61 }, (_, i) => `<li><div data-entity-urn="urn:li:jobPosting:${100 + i}">
+    <h3 class="base-search-card__title">Backend Engineer</h3><h4 class="base-search-card__subtitle">Company ${i}</h4>
+    <span class="job-search-card__location">Spain</span><time class="job-search-card__listdate" datetime="${day(i ? 1 : 6)}"></time></div></li>`);
+  site(cards.join(''), /jobPosting\/(\d+)/, '<div class="show-more-less-html__markup">Build APIs.</div>');
+  const warn = mock.method(console, 'warn', () => {});
+  await fetchLinkedin(config, openDb(':memory:'));
+  assert.equal(asked.length, 60);
+  assert.ok(!asked.includes('100'));
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /1 posting left unread/);
+});
+
+test('fetchLinkedin reads a role listed in several countries once a run', async () => {
+  const cards = ['Spain', 'Poland', 'Germany'].map((country, i) => `<li><div data-entity-urn="urn:li:jobPosting:${7 + i}">
+    <h3 class="base-search-card__title">Backend Engineer</h3><h4 class="base-search-card__subtitle">Acme</h4>
+    <span class="job-search-card__location">${country}</span></div></li>`);
+  site(cards.join(''), /jobPosting\/(\d+)/, '<div class="show-more-less-html__markup">Work from anywhere.</div>');
+  await fetchLinkedin(config, openDb(':memory:'));
+  assert.deepEqual(asked, ['7']);
+});
+
 test('fetchKariyer asks for the text of new postings only', async () => {
   const card = ([id, company]: readonly [string, string]) => `<div data-test="ad-card" workModelText="Uzaktan / Remote"><a href="/is-ilani/x-${id}">
     <span data-test="ad-card-title">Backend Engineer</span><span data-test="subtitle">${company}</span></a></div>`;

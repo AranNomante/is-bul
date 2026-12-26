@@ -31,12 +31,25 @@ test('dedupeKey keeps different companies and different titles apart', () => {
   assert.notEqual(dedupeKey('Acme', 'Backend Engineer'), dedupeKey('Acme', 'Frontend Engineer'));
 });
 
+test('excerpt keeps a late line that says where the work can be done from', () => {
+  const filler = Array.from({ length: 60 }, (_, i) => `- You will build part ${i} of our backend with a friendly team.`).join('\n');
+  for (const line of ['- Work from anywhere in the world.', 'We are hiring across Europe.', 'Candidates from any country can apply.']) {
+    assert.ok(excerpt(`${filler}\n${line}\n${filler}`, 3500).includes(line), line);
+  }
+  // A slogan takes no room from the requirements.
+  const slogan = 'Our product is loved by teams in Europe and used globally.';
+  assert.ok(!excerpt(`${filler}\n${slogan}\n${filler}`, 3500).includes(slogan));
+});
+
 test('mergeLocations lists each city once, ignoring case', () => {
   assert.equal(mergeLocations('Istanbul', 'Ankara'), 'Istanbul; Ankara');
   assert.equal(mergeLocations('Istanbul; Ankara', 'ankara'), 'Istanbul; Ankara');
   assert.equal(mergeLocations('Istanbul', 'Istanbul'), 'Istanbul');
   assert.equal(mergeLocations('Istanbul', ''), 'Istanbul');
   assert.equal(mergeLocations('', 'Izmir'), 'Izmir');
+  // A place with a note in it is seen again on every fetch.
+  const noted = "Madrid; freehire's guess: ES only";
+  assert.equal(mergeLocations(mergeLocations('Worldwide', noted), noted), `Worldwide; ${noted}`);
 });
 
 test('toIso treats zone-less timestamps as UTC', () => {

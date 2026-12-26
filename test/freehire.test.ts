@@ -156,3 +156,15 @@ test('freehire reports a refusal, whichever search fails after it', async () => 
   await assert.rejects(fetchFreehire({ freehireSearches: ['a'] } as Config), { cause: 403 });
   assert.ok(n > 1, 'the scopes run side by side');
 });
+
+test("a remote posting freehire ties to one country is kept when its own text opens it wider", () => {
+  const at = (description: string, work_mode: 'remote' | 'onsite' = 'remote') =>
+    toRawJob({ public_slug: 'x', title: 'Data Engineer', company: 'Acme', location: 'Madrid', work_mode, countries: ['es'], description });
+  const open = at('<p>Work from anywhere in Europe.</p>');
+  assert.equal(open.location, "Madrid; freehire's guess: ES only; is-bul's reading: open to Europe or anywhere");
+  assert.equal(keepLocation(open.location, open.remote), true);
+  for (const j of [at('<p>Remote within Spain.</p>'), at('<p>Work from anywhere up to 3 weeks a year.</p>'), at('<p>Work from anywhere in Europe.</p>', 'onsite')]) {
+    assert.equal(j.location, "Madrid; freehire's guess: ES only");
+    assert.equal(keepLocation(j.location, j.remote), false);
+  }
+});

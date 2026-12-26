@@ -52,7 +52,7 @@ const BOILERPLATE =
   /equal (?:employment )?opportunit|without regard to|reasonable accommodation|e-verify|privacy (?:notice|policy|statement)|kvkk|kişisel verilerin korunması|aydınlatma metni|fırsat eşitliği|#li-[a-z0-9]+/i;
 // Lines that usually hold what triage scores: requirements, seniority, location and work model, contract and pay.
 const KEY_LINE = words(
-  String.raw`requirements?|qualifications?|must|required|experience|years?|skills?|proficien\w*|degree|nice to have|bonus|location|remote|hybrid|on-?site|office|time ?zones?|visa|sponsor\w*|work (?:permit|authori[sz]ation)|relocat\w*|contract\w*|full[- ]time|part[- ]time|salary|compensation|nitelik\w*|aranan|deneyim\w*|tecrübe\w*|yıl|lokasyon|konum|uzaktan|hibrit|ofis\w*|maaş`,
+  String.raw`requirements?|qualifications?|must|required|experience|years?|skills?|proficien\w*|degree|nice to have|bonus|location|turkey|türkiye|(?:work|working|live|living|based|located|hire|hiring|candidates|applicants)[^.]{0,20} (?:anywhere|any country|worldwide|globally|emea|europe)|remote|hybrid|on-?site|office|time ?zones?|visa|sponsor\w*|work (?:permit|authori[sz]ation)|relocat\w*|contract\w*|full[- ]time|part[- ]time|salary|compensation|nitelik\w*|aranan|deneyim\w*|tecrübe\w*|yıl|lokasyon|konum|uzaktan|hibrit|ofis\w*|maaş`,
 );
 
 /**
@@ -124,10 +124,8 @@ export const dedupeKey = (company: string, title: string): string =>
 
 /** Adds a city to a stored location list ("; " separated) unless it is there already, ignoring case. */
 export function mergeLocations(stored: string, incoming: string): string {
-  const have = stored.split('; ').map((l) => l.trim()).filter(Boolean);
-  const add = incoming.trim();
-  if (!add || have.some((l) => norm(l) === norm(add))) return stored;
-  return [...have, add].join('; ');
+  const parts = [...stored.split('; '), ...incoming.split('; ')].map((l) => l.trim()).filter(Boolean);
+  return parts.filter((l, i) => parts.findIndex((p) => norm(p) === norm(l)) === i).join('; ');
 }
 
 export const unique = (xs: (string | null | undefined)[]): string[] => [

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropReason, hasAiInterview, inBlockedCountry, isBlocked, isStale, limitedAbroad, MAX_AGE_DAYS, needsForeignPermit, onsiteElsewhere } from '../src/filter.ts';
+import { dropReason, hasAiInterview, inBlockedCountry, isBlocked, isStale, limitedAbroad, opensWider, MAX_AGE_DAYS, needsForeignPermit, onsiteElsewhere } from '../src/filter.ts';
 
 const NOW = Date.parse('2026-12-07T00:00:00Z');
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
@@ -164,6 +164,25 @@ test('dropReason gives onsite only when the config has onsiteCities', () => {
   assert.equal(dropReason({ ...job, location: 'İzmir, İş Yerinde' }, { onsiteCities: ['izmir'] }, NOW), null);
 });
 
+test('opensWider finds a text that opens the job beyond one country', () => {
+  for (const s of [
+    'This is a fully remote position open to candidates from any location, with availability in our hours.',
+    'Remote (EMEA)', 'Location: Europe', 'You can be based anywhere in Europe.', 'We are hiring across EMEA.', 'Work from anywhere.',
+    'Remote from Turkey is fine.', 'Work from any country in the world.',
+    'Up to 30 days of holiday a year.\nWork from anywhere.', 'Work from anywhere, five days a week.',
+    'Benefits: fully remote (work from anywhere), 30 days of paid holiday per year.', '12-month contract with an option to extend, work from anywhere in Europe.',
+    'Location: Anywhere', 'Location: Worldwide', 'Open to candidates worldwide.', 'We welcome applicants from anywhere.',
+    'Work from anywhere 5 days a week.', 'Enjoy a 4-day week and work from anywhere.', '6-month contract to work from anywhere in Europe.',
+  ]) assert.equal(opensWider(s), true, s);
+  for (const s of [
+    'Remote within Spain.', 'Work from any location in Spain.', 'Work from anywhere in Poland.', 'Location: anywhere in Poland', 'Trusted by customers worldwide.',
+    'Our customers are in Europe and EMEA.', 'You will support clients working across Europe.', 'Our app is available in any country.', '',
+    'Work from anywhere (up to 3 weeks per year).', 'Three-week Work from Anywhere option.', '30 days of “Work from anywhere” program',
+    'Work from home two days a week, and the opportunity to work from anywhere for up to three weeks a year!',
+    'Take up to 30 days a year to work from any location in the world.',
+  ]) assert.equal(opensWider(s), false, s);
+});
+
 test('limitedAbroad finds a header that names countries without Turkey, unless the text opens the job wider', () => {
   const header = (places: string, text = 'Trusted by customers worldwide.') => `This a Full Remote job, the offer is available from: ${places}\n\n${text}`;
   for (const s of [
@@ -172,6 +191,7 @@ test('limitedAbroad finds a header that names countries without Turkey, unless t
     header('South America, Europe, Latin America, EMEA, Czechia, Colombia.'),
     header('Africa, EMEA, South Africa'),
     header('Europe, EMEA, Poland', 'Work remotely from anywhere in Poland.'),
+    header('Europe, EMEA, Poland', 'Work from anywhere up to 3 weeks a year.'),
   ]) assert.equal(limitedAbroad(s), true, s);
   for (const s of [
     header('EMEA'),
@@ -181,6 +201,8 @@ test('limitedAbroad finds a header that names countries without Turkey, unless t
     header('Europe, EMEA, Poland, Turkey'),
     header('Europe, EMEA, Poland', 'Work from anywhere: work from wherever keeps you in the zone.'),
     header('Europe, EMEA, Poland', 'You can be based anywhere in Europe.'),
+    header('Europe, EMEA, Poland', 'Open to candidates from any location.'),
+    header('Europe, EMEA, Poland', 'We are hiring across EMEA.'),
     'We are a remote team in Poland.',
   ]) assert.equal(limitedAbroad(s), false, s);
   const job = { company: 'Acme', url: 'https://acme.test/1', description: header('Europe, EMEA, Poland'), postedAt: null, location: 'Remote' };
