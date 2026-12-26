@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropReason, hasAiInterview, inBlockedCountry, isBlocked, isStale, MAX_AGE_DAYS, needsForeignPermit, onsiteElsewhere } from '../src/filter.ts';
+import { dropReason, hasAiInterview, inBlockedCountry, isBlocked, isStale, limitedAbroad, MAX_AGE_DAYS, needsForeignPermit, onsiteElsewhere } from '../src/filter.ts';
 
 const NOW = Date.parse('2026-12-07T00:00:00Z');
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
@@ -89,6 +89,8 @@ test('dropReason names the first reason a posting is left out, or null', () => {
   };
   assert.equal(dropReason(job, lists, NOW), null);
   assert.equal(dropReason({ ...job, postedAt: daysAgo(400) }, {}, NOW), 'stale');
+  assert.equal(dropReason({ ...job, source: 'freehire', postedAt: daysAgo(400) }, {}, NOW), 'stale');
+  assert.equal(dropReason({ ...job, source: 'ashby', postedAt: daysAgo(400) }, {}, NOW), null);
   assert.equal(dropReason({ ...job, company: 'micro1' }, lists, NOW), 'blocked');
   assert.equal(dropReason({ ...job, description: 'Start with an AI interview.' }, {}, NOW), 'ai-interview');
   assert.equal(dropReason({ ...job, location: 'Karachi or remote' }, lists, NOW), 'blocked-country');
@@ -160,4 +162,28 @@ test('dropReason gives onsite only when the config has onsiteCities', () => {
   assert.equal(dropReason(job, {}, NOW), null);
   assert.equal(dropReason(job, { onsiteCities: ['izmir'] }, NOW), 'onsite');
   assert.equal(dropReason({ ...job, location: 'İzmir, İş Yerinde' }, { onsiteCities: ['izmir'] }, NOW), null);
+});
+
+test('limitedAbroad finds a header that names countries without Turkey, unless the text opens the job wider', () => {
+  const header = (places: string, text = 'Trusted by customers worldwide.') => `This a Full Remote job, the offer is available from: ${places}\n\n${text}`;
+  for (const s of [
+    header('Europe, European Union, EMEA, Poland'),
+    header('Asia, Middle East, EMEA, APAC, Hashemite Kingdom of Jordan'),
+    header('South America, Europe, Latin America, EMEA, Czechia, Colombia.'),
+    header('Africa, EMEA, South Africa'),
+    header('Europe, EMEA, Poland', 'Work remotely from anywhere in Poland.'),
+  ]) assert.equal(limitedAbroad(s), true, s);
+  for (const s of [
+    header('EMEA'),
+    header('Europe, Latin America, EMEA'),
+    header('Anywhere'),
+    header('Anywhere, Spain'),
+    header('Europe, EMEA, Poland, Turkey'),
+    header('Europe, EMEA, Poland', 'Work from anywhere: work from wherever keeps you in the zone.'),
+    header('Europe, EMEA, Poland', 'You can be based anywhere in Europe.'),
+    'We are a remote team in Poland.',
+  ]) assert.equal(limitedAbroad(s), false, s);
+  const job = { company: 'Acme', url: 'https://acme.test/1', description: header('Europe, EMEA, Poland'), postedAt: null, location: 'Remote' };
+  assert.equal(dropReason(job, { skipForeignPermits: true }, NOW), 'location');
+  assert.equal(dropReason(job, {}, NOW), null);
 });

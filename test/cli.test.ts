@@ -19,9 +19,9 @@ const config = JSON.parse(readFileSync(join(REPO, 'config.example.json'), 'utf8'
 writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...config, kariyerSearches: ['/is-ilanlari?kw=x'], contact: { name: 'Ada Lovelace' } }));
 
 const db = openDb(join(dir, 'data', 'isbul.db'));
-const insert = db.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, first_seen, last_seen)
-  VALUES (?, 'greenhouse', 'Acme', 'Engineer', 'Remote', ?, 'Build APIs.', ?, 'core', 0, '2026-12-01', '2026-12-01')`);
-for (const n of [1, 2]) insert.run(`greenhouse:acme:${n}`, `https://acme.test/${n}`, `acme:${n}`);
+const insertInto = (d: typeof db, n: number) => d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, first_seen, last_seen)
+  VALUES (?, 'greenhouse', 'Acme', 'Engineer', 'Remote', ?, 'Build APIs.', ?, 'core', 0, '2026-12-01', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`).run(`greenhouse:acme:${n}`, `https://acme.test/${n}`, `acme:${n}`);
+for (const n of [1, 2]) insertInto(db, n);
 db.close();
 
 function cli(args: string[], preload: string[] = []): { out: string; err: string; status: number | null } {
@@ -116,4 +116,19 @@ test('use-general --force makes the PDF of the CV it replaces out of date', () =
   cli(['use-general', 'greenhouse:acme:2', '--force']);
   assert.equal(readFileSync(join(folder, 'cv.md'), 'utf8'), '# General');
   assert.equal(outdated(folder, 'cv.md', 'cv.pdf'), true);
+});
+
+test('stats counts why strong postings were skipped, by the reason before the colon', () => {
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  const add = d.prepare(`INSERT INTO evaluations (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at)
+    VALUES (?, 'core', ?, 'eligible', '', '[]', 'apply', '', '2026-12-01')`);
+  for (const [n, score] of [[31, 80], [32, 75], [33, 70], [34, 50]] as const) {
+    insertInto(d, n);
+    add.run(`greenhouse:acme:${n}`, score);
+  }
+  d.close();
+  cli(['status', 'greenhouse:acme:31', 'greenhouse:acme:34', 'skipped', '--note', 'Pay: 2k a month']);
+  cli(['status', 'greenhouse:acme:32', 'skipped', '--note', 'pay']);
+  cli(['status', 'greenhouse:acme:33', 'skipped']);
+  assert.deepEqual(JSON.parse(cli(['stats']).out).skipReasons, { pay: 2, 'not recorded': 1 });
 });

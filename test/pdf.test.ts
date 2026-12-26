@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, leftovers, markdownToPdf, parseCheck, pdfName, pdfPages, sourceCvPath } from '../src/pdf.ts';
+import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, leftovers, linkContact, markdownToPdf, parseCheck, pdfName, pdfPages, sourceCvPath } from '../src/pdf.ts';
 
 test('fillContact fills the placeholders it has values for and takes out the rest with their separators', () => {
   const md = 'City, Turkey · [email] · [phone] · [LinkedIn] · [GitHub] · [website]\n\nMail me at [email].';
@@ -28,6 +28,18 @@ test('fillContact without contact details lists only placeholders present', () =
   const { text, missing } = fillContact('No separators, just [GitHub].');
   assert.equal(text, 'No separators, just .');
   assert.deepEqual(missing, ['[GitHub]']);
+});
+
+test('linkContact links the email and the pages, keeps the text and encodes letters outside ASCII', () => {
+  assert.deepEqual(linkContact({ name: 'Ada', email: 'a@b.c', phone: '1', linkedin: 'linkedin.com/in/ağa', github: 'https://github.com/x', website: '' }), {
+    name: 'Ada', email: '[a@b.c](mailto:a@b.c)', phone: '1', linkedin: '[linkedin.com/in/ağa](<https://linkedin.com/in/a%C4%9Fa>)',
+    github: '[https://github.com/x](<https://github.com/x>)', website: '',
+  });
+});
+
+test('linkContact leaves text that is no web address as it is', () => {
+  const contact = { linkedin: 'coming soon', github: '@ada', website: 'https://' };
+  assert.deepEqual(linkContact(contact), contact);
 });
 
 test('leftovers finds brackets and TODOs but not Markdown links or ordinary words', () => {
@@ -161,6 +173,20 @@ test('markdownToPdf never leaves an old PDF behind to pass for the new one', { s
 });
 
 const tools = [pandoc, findBrowser(), findPdftotext()];
+test('markdownToPdf makes the contact details and the links in the text clickable', { skip: !tools.every(Boolean) && 'no pandoc, browser or pdftotext' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'isbul-pdf-'));
+  try {
+    writeFileSync(join(dir, 'cv.md'), '# Ada Lovelace\n\n[email] · [LinkedIn]\n\n### Acme ([acme.test](https://acme.test/x))');
+    const { pdf, filled } = markdownToPdf(dir, 'cv', { email: 'ada@x.org', linkedin: 'linkedin.com/in/ağa' }, dir, { pandoc: tools[0] as string, browser: tools[1] as string });
+    const bytes = readFileSync(pdf, 'latin1');
+    for (const url of ['mailto:ada@x.org', 'https://linkedin.com/in/a%C4%9Fa', 'https://acme.test/x']) assert.ok(bytes.includes(`/URI (${url})`), url);
+    assert.match(filled, /ada@x\.org · linkedin\.com\/in\/ağa/);
+    assert.match(extractPdfText(pdf, tools[2] as string), /ada@x\.org · linkedin\.com\/in\/ağa/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
 test('markdownToPdf runs no script a posting may have put in the text, and keeps the page as it is', { skip: !tools.every(Boolean) && 'no pandoc, browser or pdftotext' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'isbul-pdf-'));
   try {

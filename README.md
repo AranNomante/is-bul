@@ -170,17 +170,17 @@ The session that runs the round costs more than all of these. On 2026-12-17 a ro
 
 - `tercihler.md` (Turkish for "preferences"): what you want, in plain words. The agents read it. Edit it, or run `/profile` again.
 - `profile/profile.md`: the facts every check and CV relies on. Run `/profile new-cv.pdf` when your CV changes.
-- `config.json`: what the code reads: your contact details for the PDFs, the lane words, search keywords, the searches to run on kariyer.net, freehire and LinkedIn (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; leave the last empty to skip LinkedIn), the companies to watch on Greenhouse, Lever and Ashby, the companies and countries to block, `onsiteCities` (the Turkish cities where you take on-site or hybrid work, such as `["izmir"]`; `[]` for remote only; leave it out to keep on-site postings in every city), `skipForeignPermits` (drop postings that demand a work permit, residence or citizenship outside Turkey; off by default, for anyone who holds one or would move with a sponsored visa), `skipAiInterviews` (on by default), and `application.skipVideoForms` (skip postings that ask for a video, even as an option). `/profile` sets them from your answers. `config.example.json` shows its shape.
+- `config.json`: what the code reads: your contact details for the PDFs, the lane words, search keywords, the searches to run on kariyer.net, freehire and LinkedIn (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; leave the last empty to skip LinkedIn), the companies to watch on Greenhouse, Lever and Ashby, the companies and countries to block, `onsiteCities` (the Turkish cities where you take on-site or hybrid work, such as `["izmir"]`; `[]` for remote only; leave it out to keep on-site postings in every city), `skipForeignPermits` (drop postings that demand a work permit, residence or citizenship outside Turkey or are open only in other countries; off by default, for anyone who holds one or would move with a sponsored visa), `skipAiInterviews` (on by default), and `application.skipVideoForms` (skip postings that ask for a video, even as an option). `/profile` sets them from your answers. `config.example.json` shows its shape.
 
 ### What is filtered out first
 
 Before any model sees a posting, is-bul drops:
 
-- postings first published more than 60 days ago (mostly evergreen or ghost listings);
+- postings first published more than 60 days ago (mostly evergreen or ghost listings), except on the own boards of the companies you watch, which list only open roles;
 - companies on `blockedCompanies`: AI-interview talent pools, AI-training gig platforms and slow talent marketplaces, each with its reason (`/profile` shows the starter list so you can keep, drop or add companies);
 - places on `blockedCountries`, which `/profile` proposes from the regions whose pay sits well below your level;
 - postings that screen applicants with an AI interview, unless `skipAiInterviews` is `false`;
-- with `skipForeignPermits` on, postings that demand a work permit, residence or citizenship outside Turkey;
+- with `skipForeignPermits` on, postings that demand a work permit, residence or citizenship outside Turkey, or say they are open only in other countries ("available from: Europe, EMEA, Poland");
 - postings whose location rules out working from Turkey;
 - with `onsiteCities` set, on-site or hybrid postings in another Turkish city (on-site work abroad is left to the scoring, since it depends on visa terms);
 - titles outside your lanes, and easy-lane jobs for a language you do not speak.
@@ -395,17 +395,17 @@ Turu yürüten oturum bunların hepsinden fazla tutar. 17 Aralık 2026'da genel 
 
 - `tercihler.md`: ne istediğin, düz cümlelerle. Agent'lar okur. Düzenle ya da `/profile`'ı yeniden çalıştır.
 - `profile/profile.md`: her kontrolün ve CV'nin dayandığı bilgiler. CV'n değişince `/profile yeni-cv.pdf` çalıştır.
-- `config.json`: kodun okuduğu ayarlar: PDF'ler için iletişim bilgilerin, hat kelimeleri, arama kelimeleri, kariyer.net, freehire ve LinkedIn'de yapılacak aramalar (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; LinkedIn istemiyorsan sonuncuyu boş bırak), Greenhouse, Lever ve Ashby'de izlenen şirketler, engellenen şirketler ve ülkeler, `onsiteCities` (yerinde ya da hibrit çalışmayı kabul ettiğin Türkiye şehirleri, örneğin `["izmir"]`; yalnızca uzaktan için `[]`; her şehirdeki yerinde ilanları tutmak için hiç yazma), Türkiye dışında çalışma izni, oturum ya da vatandaşlık isteyen ilanları düşürmek için `skipForeignPermits` (varsayılan kapalı; böyle bir iznin varsa ya da vize desteğiyle taşınırsan kapalı kalsın), `skipAiInterviews` (varsayılan açık), isteğe bağlı bile olsa video isteyen ilanları atlamak için `application.skipVideoForms`. Bunları `/profile` cevaplarına göre ayarlar. Şekli `config.example.json` içinde.
+- `config.json`: kodun okuduğu ayarlar: PDF'ler için iletişim bilgilerin, hat kelimeleri, arama kelimeleri, kariyer.net, freehire ve LinkedIn'de yapılacak aramalar (`kariyerSearches`, `freehireSearches`, `linkedinSearches`; LinkedIn istemiyorsan sonuncuyu boş bırak), Greenhouse, Lever ve Ashby'de izlenen şirketler, engellenen şirketler ve ülkeler, `onsiteCities` (yerinde ya da hibrit çalışmayı kabul ettiğin Türkiye şehirleri, örneğin `["izmir"]`; yalnızca uzaktan için `[]`; her şehirdeki yerinde ilanları tutmak için hiç yazma), Türkiye dışında çalışma izni, oturum ya da vatandaşlık isteyen ya da yalnızca başka ülkelere açık ilanları düşürmek için `skipForeignPermits` (varsayılan kapalı; böyle bir iznin varsa ya da vize desteğiyle taşınırsan kapalı kalsın), `skipAiInterviews` (varsayılan açık), isteğe bağlı bile olsa video isteyen ilanları atlamak için `application.skipVideoForms`. Bunları `/profile` cevaplarına göre ayarlar. Şekli `config.example.json` içinde.
 
 ### Önce neler elenir
 
 Hiçbir model ilanı görmeden önce is-bul şunları düşürür:
 
-- ilk yayını 60 günden eski ilanlar (çoğu evergreen ya da hayalet ilan);
+- ilk yayını 60 günden eski ilanlar (çoğu evergreen ya da hayalet ilan); takip ettiğin şirketlerin kendi ilan sayfaları hariç, çünkü orada yalnızca açık ilanlar durur;
 - `blockedCompanies` listesindeki şirketler: AI mülakatlı aday havuzları, AI eğitim gig platformları ve yavaş aracı pazar yerleri, her biri gerekçesiyle (`/profile` başlangıç listesini gösterir; tutmak, çıkarmak ya da eklemek sana kalır);
 - `blockedCountries` listesindeki yerler: `/profile`, maaşları senin seviyenin belirgin altında kalan bölgeleri önerir;
 - `skipAiInterviews` `false` değilse, adayı AI mülakatıyla eleyen ilanlar;
-- `skipForeignPermits` açıksa, Türkiye dışında çalışma izni, oturum ya da vatandaşlık isteyen ilanlar;
+- `skipForeignPermits` açıksa, Türkiye dışında çalışma izni, oturum ya da vatandaşlık isteyen ya da yalnızca başka ülkelere açık olduğunu yazan ("available from: Europe, EMEA, Poland") ilanlar;
 - konumu Türkiye'den çalışmaya izin vermeyen ilanlar;
 - `onsiteCities` ayarlıysa, başka bir Türkiye şehrindeki yerinde ya da hibrit ilanlar (yurt dışında yerinde iş vize şartlarına bağlı olduğu için puanlamaya kalır);
 - hatlarının dışındaki unvanlar ve bilmediğin bir dil için açılmış easy hattı işleri.

@@ -18,6 +18,10 @@ async function isbulFill({ contact, answers, files }) {
       .replace(/[^\p{L}\p{N}+]+/gu, ' ')
       .trim();
 
+  // Every element of the page, open shadow roots included: some forms (SmartRecruiters) keep all their fields in them.
+  const deep = (root) => [...root.querySelectorAll('*')].flatMap((el) => [el, ...(el.shadowRoot ? deep(el.shadowRoot) : [])]);
+  const all = (selector) => deep(document).filter((el) => el.matches(selector));
+
   // Statements only the owner can make, private data, and fields that are a trap for bots.
   const NEVER =
     /password|passport|\bnational id|identity (?:number|card)|social security|\bssn\b|date of birth|birth ?da(?:y|te)|\biban\b|bank account|\bgender\b|\brace\b(?! condition)|ethnic|veteran|disabilit|sexual|\bpronouns?\b|\bi (?:agree|consent|certify|confirm|acknowledge|accept|understand)\b|privacy (?:policy|notice)|terms (?:and conditions|of (?:use|service))|\bconsent\b|signature|leave (?:this )?(?:field )?(?:blank|empty)/;
@@ -47,11 +51,22 @@ async function isbulFill({ contact, answers, files }) {
     }
     return '';
   };
-  const named = (el) => (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => text(id && document.getElementById(id))).join(' ').trim();
+  // A question the form has redrawn meanwhile is off the page, and its root has no getElementById.
+  const named = (el) => (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => text(id && el.getRootNode().getElementById?.(id))).join(' ').trim();
   const labelOf = (el) => [...(el.labels ?? [])].map(text).find(Boolean) || named(el) || el.getAttribute('aria-label') || around([el]) || el.placeholder || '';
   const groupLabel = (els, options) => {
     const box = els[0].closest('fieldset, [role=radiogroup], [role=group]');
     return text(box?.querySelector('legend')) || (box && named(box)) || around(els, options.join(' '));
+  };
+
+  /** The short text around an upload whose own label says only "choose a file", up through shadow hosts. */
+  const section = (el) => {
+    for (let x = el; (x = x.parentElement ?? x.getRootNode().host) && x !== document.body; ) {
+      const s = norm(text(x));
+      if (s.length > 200) break;
+      if (/autofill|autocomplete|\bimport\b|resume|\bcv\b|lebenslauf|curriculum|ozgecmis|cover|anschreiben|on yazi/.test(s)) return s;
+    }
+    return '';
   };
 
   const questions = answers.map(([q, a]) => [norm(q), a]).sort((a, b) => b[0].length - a[0].length);
@@ -91,7 +106,7 @@ async function isbulFill({ contact, answers, files }) {
     return -1;
   };
 
-  const say = (el, ...types) => types.forEach((type) => el.dispatchEvent(new Event(type, { bubbles: true })));
+  const say = (el, ...types) => types.forEach((type) => el.dispatchEvent(new Event(type, { bubbles: true, composed: type === 'input' })));
   const set = (el, value) => {
     const proto = { TEXTAREA: HTMLTextAreaElement, SELECT: HTMLSelectElement }[el.tagName] ?? HTMLInputElement;
     // The prototype's own setter, so that a form built with React sees the change.
@@ -109,7 +124,7 @@ async function isbulFill({ contact, answers, files }) {
 
   /** A searchable list: open it, type the start of the answer, take the one matching option. */
   const choose = async (el, answer) => {
-    const options = () => [...document.querySelectorAll('[role=option]')].filter((o) => visible(o) && !o.closest('button, a[href]'));
+    const options = () => all('[role=option]').filter((o) => visible(o) && !o.closest('button, a[href]'));
     for (const start of new Set([answer].flat().map((a) => a.split(/[.,;:(\n]/)[0].trim()))) {
       el.focus();
       mouse(el, 'mousedown', 'mouseup');
@@ -133,56 +148,79 @@ async function isbulFill({ contact, answers, files }) {
     e.preventDefault();
     e.stopImmediatePropagation();
   };
+  // Each with its field, and whether that still holds the answer: two questions may have the same label.
   const filled = [];
   const left = [];
-  const done = (label, ok, el, required) => {
-    if (ok) return filled.push(label.slice(0, 60));
-    if (!required) return;
+  const leave = (label, el) => {
     left.push(label.slice(0, 60) || 'a field without a label');
     el.style.outline = '2px solid orange';
   };
   const mustFill = (el, label) => el.required || el.getAttribute('aria-required') === 'true' || /[*✱]/.test(label);
 
-  window.addEventListener('submit', stop, true);
+  // A submit event does not leave its shadow root, so each root gets its own guard.
+  const roots = [window, ...deep(document).flatMap((el) => el.shadowRoot ?? [])];
+  for (const r of roots) r.addEventListener('submit', stop, true);
   try {
-    const inputs = [...document.querySelectorAll('input, textarea, select')].filter((el) => !el.disabled && !el.readOnly);
+    // Asked again at each step: a form may redraw its fields once it has the CV or an answer, and the old ones are off the page then.
+    const fields = () => all('input, textarea, select').filter((el) => !el.disabled && !el.readOnly);
 
     // Files first: some boards read the CV and fill in fields from it.
-    const uploads = inputs.filter((el) => el.type === 'file');
+    const uploads = fields().filter((el) => el.type === 'file');
+    // Attached at an earlier click: some boards empty the input once they have the file.
+    const attached = (f) => [document.body.innerText, ...roots.slice(1).map((r) => r.textContent)].some((s) => s.includes(f.name));
+    const kept = (f) => attached(f) || all('input[type=file]').some((el) => [...el.files].some((x) => x.name === f.name));
+    let cvBox = false;
+    let skipped;
     for (const el of uploads) {
       const label = labelOf(el);
-      if (/autofill|\bimport\b/i.test(label) || el.files.length) continue;
       const kindOf = (s) => (/resume|\bcv\b|lebenslauf|curriculum|ozgecmis/.test(s) ? 'cv' : /cover|letter|anschreiben|on yazi/.test(s) ? 'letter' : null);
-      const kind = kindOf(norm(`${el.name} ${el.id}`)) ?? kindOf(norm(label)) ?? (uploads.length === 1 ? 'cv' : null);
+      const own = kindOf(norm(`${el.name} ${el.id}`)) ?? kindOf(norm(label));
+      const around = own ? '' : section(el);
+      if (/autofill|\bimport\b/i.test(label) || /autofill|autocomplete|\bimport\b/.test(around)) {
+        if (el.files.length) cvBox = true;
+        else skipped ??= el;
+        continue;
+      }
+      const kind = own ?? kindOf(around) ?? (uploads.length === 1 ? 'cv' : null);
+      if (kind === 'cv') cvBox = true;
+      if (el.files.length) continue;
       const f = files[kind];
-      // Attached at an earlier click: some boards empty the input once they have the file.
-      if (f && document.body.innerText.includes(f.name)) continue;
+      if (f && attached(f)) continue;
+      const name = kind === 'cv' ? 'CV' : kind === 'letter' ? 'Cover letter' : label;
       if (f) {
         const list = new DataTransfer();
         list.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: 'application/pdf' }));
         el.files = list.files;
         say(el, 'input', 'change');
-      }
-      done(kind === 'cv' ? 'CV' : kind === 'letter' ? 'Cover letter' : label, !!f, el, el.required || kind === 'cv');
+        filled.push({ label: name, el, holds: () => kept(f) });
+      } else if (el.required || kind === 'cv') leave(name, el);
     }
+    // The only box for the CV may be the one that also fills in the form: the owner decides.
+    if (skipped && !cvBox && !attached(files.cv)) leave('CV', skipped);
     if (filled.length) await sleep(3000);
 
-    for (const el of inputs) {
-      if (['file', 'radio', 'checkbox', 'hidden', 'submit', 'button', 'image', 'reset', 'password'].includes(el.type)) continue;
-      if (!el.isConnected || !visible(el)) continue;
+    // The first option of a select is usually "Please select". A list shows its choice beside its input, which stays empty.
+    const empty = (el) =>
+      el.tagName === 'SELECT' ? el.selectedIndex <= 0 : !el.value && !(isList(el) && el.closest('[class*=control]')?.querySelector('[class*=single-value], [class*=singleValue]'));
+    const open = (el) =>
+      !['file', 'radio', 'checkbox', 'hidden', 'submit', 'button', 'image', 'reset'].includes(el.type) && el.isConnected && visible(el) && empty(el);
+    // Answered, though the field may not show it: a list, or a select whose first option is the answer.
+    const answered = new Set();
+    for (const el of fields()) {
+      if (!open(el) || el.type === 'password') continue;
       const label = labelOf(el);
+      const holds = () => el.isConnected && (answered.has(el) || !empty(el));
       if (el.tagName === 'SELECT') {
-        // The first option is usually "Please select".
-        if (el.selectedIndex > 0) continue;
         const answer = answerTo(label) ?? contactFor(el, label);
         const at = answer ? pick(answer, [...el.options].map(text)) : -1;
-        if (at >= 0) set(el, el.options[at].value);
-        done(label, at >= 0, el, mustFill(el, label));
+        if (at === 0) answered.add(el);
+        if (at >= 0) {
+          set(el, el.options[at].value);
+          filled.push({ label, el, holds });
+        }
         continue;
       }
       const list = isList(el);
-      // A list shows its choice beside its input, which stays empty.
-      if (el.value || (list && el.closest('[class*=control]')?.querySelector('[class*=single-value], [class*=singleValue]'))) continue;
       const answer = answerTo(label) ?? contactFor(el, label);
       let ok = false;
       if (answer && list) ok = await choose(el, answer);
@@ -196,40 +234,58 @@ async function isbulFill({ contact, answers, files }) {
           ok = el.value !== '';
         }
       }
-      done(label, ok, el, mustFill(el, label));
+      if (ok && list) answered.add(el);
+      if (ok) filled.push({ label, el, holds });
     }
 
     // Radio buttons and checkboxes that share a name are one question; a checkbox alone is a statement, for the owner.
-    const groups = new Map();
-    for (const el of inputs) if (['radio', 'checkbox'].includes(el.type) && el.name) groups.set(`${el.type} ${el.name}`, [...(groups.get(`${el.type} ${el.name}`) ?? []), el]);
-    for (const els of groups.values()) {
-      if (els.length < 2 || els.some((el) => el.checked)) continue;
-      const options = els.map((el) => text(el.labels?.[0]) || el.value);
+    const groups = () => [...Map.groupBy(fields().filter((el) => ['radio', 'checkbox'].includes(el.type)), (el) => (el.name ? `${el.type} ${el.name}` : el)).values()];
+    const chosen = (els) => els.some((el) => el.checked || el.getAttribute('aria-pressed') === 'true');
+    const optionsOf = (els) => els.map((el) => (el.tagName === 'BUTTON' ? text(el) : text(el.labels?.[0]) || el.value));
+    for (const els of groups()) {
+      if (els.length < 2 || chosen(els)) continue;
+      const options = optionsOf(els);
       const label = groupLabel(els, options);
       const answer = answerTo(label);
       // Several boxes: one answer per line, or commas between them.
       const ways = !answer ? [] : els[0].type === 'radio' ? [[answer]] : [/\n|,\s*/, /\n/].map((by) => [answer].flat()[0].split(by));
       const wanted = ways.map((way) => way.map((a) => pick(a, options))).find((way) => way.every((i) => i >= 0));
-      const ok = !!wanted;
-      if (ok) for (const i of new Set(wanted)) els[i].click();
-      done(label, ok, els[0].closest('fieldset') ?? els[0], mustFill(els[0], label));
+      if (!wanted) continue;
+      for (const i of new Set(wanted)) els[i].click();
+      filled.push({ label, el: els[0], holds: () => els[0].isConnected && chosen(els) });
     }
 
     // Ashby's Yes and No: buttons that carry a pressed state.
-    const rows = new Map();
-    for (const b of document.querySelectorAll('button[type=button][aria-pressed]')) rows.set(b.parentElement, [...(rows.get(b.parentElement) ?? []), b]);
-    for (const [row, buttons] of rows) {
-      if (buttons.length < 2 || buttons.some((b) => b.getAttribute('aria-pressed') === 'true')) continue;
-      const options = buttons.map(text);
+    const rows = () => [...Map.groupBy(all('button[type=button][aria-pressed]'), (b) => b.parentElement).values()];
+    for (const buttons of rows()) {
+      if (buttons.length < 2 || chosen(buttons)) continue;
+      const options = optionsOf(buttons);
       const label = groupLabel(buttons, options);
       const answer = answerTo(label);
       const at = answer ? pick(answer, options) : -1;
-      if (at >= 0) buttons[at].click();
-      done(label, at >= 0, row, /[*✱]/.test(label));
+      if (at < 0) continue;
+      buttons[at].click();
+      filled.push({ label, el: buttons[0], holds: () => buttons[0].isConnected && chosen(buttons) });
     }
     await sleep(300);
+
+    // What is still empty on the page as it is now: an answer may have redrawn or added a field after its turn.
+    const lost = filled.filter((x) => !x.holds());
+    const check = (label, el, box) => {
+      if (mustFill(el, label) || lost.some((x) => x.el === el)) leave(label, box);
+    };
+    for (const { label, el } of lost) if (el.type === 'file') leave(label, el.isConnected ? el : (all('input[type=file]')[0] ?? el));
+    for (const el of fields()) {
+      if (open(el) && !answered.has(el)) check(labelOf(el), el, el);
+    }
+    for (const els of [...groups(), ...rows()]) {
+      if (chosen(els)) continue;
+      if (els.length > 1) check(groupLabel(els, optionsOf(els)), els[0], els[0].closest('fieldset') ?? els[0].parentElement);
+      // A consent is only counted, never ticked. Its box may be hidden behind a drawn one.
+      else if (els[0].type === 'checkbox' && [els[0], ...els[0].labels].some(visible)) check(labelOf(els[0]), els[0], els[0].parentElement);
+    }
+    return { filled: filled.filter((x) => !lost.includes(x)).map((x) => x.label.slice(0, 60)), left };
   } finally {
-    window.removeEventListener('submit', stop, true);
+    for (const r of roots) r.removeEventListener('submit', stop, true);
   }
-  return { filled, left };
 }

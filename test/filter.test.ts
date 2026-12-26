@@ -158,7 +158,7 @@ test('screen names why a posting is left out', () => {
   assert.equal('lane' in screen(job({}), config), true);
   assert.deepEqual(screen(job({ location: 'San Francisco, CA' }), config), { skip: 'location' });
   assert.deepEqual(screen(job({ title: 'Office Coordinator' }), config), { skip: 'title' });
-  assert.deepEqual(screen(job({ postedAt: '2000-01-01T00:00:00.000Z' }), config), { skip: 'stale' });
+  assert.deepEqual(screen(job({ source: 'freehire', postedAt: '2000-01-01T00:00:00.000Z' }), config), { skip: 'stale' });
   assert.deepEqual(screen(job({ location: 'Adana, İş Yerinde', remote: false }), config), { skip: 'location' });
   assert.ok('lane' in screen(job({ location: 'Adana, İş Yerinde', remote: false }), { ...config, homeCity: 'Adana' }));
 });

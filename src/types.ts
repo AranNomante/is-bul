@@ -69,8 +69,9 @@ export interface Config {
    */
   onsiteCities?: string[];
   /**
-   * Drop postings and skip forms that demand a work permit, residence or citizenship in a country other than Turkey. Off unless
-   * true: an owner who holds one, or would move with a sponsored visa, can apply to them. `/profile` sets it.
+   * Drop postings and skip forms that demand a work permit, residence or citizenship in a country other than Turkey,
+   * and postings whose "available from" line names only other countries. Off unless true: an owner
+   * who holds a permit, or would move with a sponsored visa, can apply to them. `/profile` sets it.
    */
   skipForeignPermits?: boolean;
   /** Drop postings that screen applicants with an AI interview. On unless false. */
