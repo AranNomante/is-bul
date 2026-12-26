@@ -104,6 +104,17 @@ test('removeDropped deletes only what the owner has not acted on, and moves a po
   assert.deepEqual(rows(db, 'SELECT id FROM jobs ORDER BY id').map((r) => r.id), ['remotive:event', 'remotive:folder', 'remotive:moved', 'remotive:saved']);
 });
 
+test("an old posting stays while its company's own board lists it, and goes once it has been off the board too long", () => {
+  const db = openDb(':memory:');
+  const now = new Date().toISOString();
+  const old = { source: 'ashby', postedAt: '2021-01-01T00:00:00.000Z' } as const;
+  assert.equal(storeJobs(db, config, 'x', [job('open', old), job('gone', { ...old, company: 'Beta' })], now), 2);
+  assert.equal(removeDropped(db, config, () => false), '');
+  db.exec(`UPDATE jobs SET status = 'evaluated', last_seen = '2021-02-01T00:00:00.000Z' WHERE id = 'ashby:gone'`);
+  assert.match(removeDropped(db, config, () => false), /1 stale/);
+  assert.deepEqual(rows(db, 'SELECT id FROM jobs'), [{ id: 'ashby:open' }]);
+});
+
 test('removeDropped keeps every title when excludeTitles is empty', () => {
   const db = openDb(':memory:');
   storeJobs(db, config, 'x', [job('1', { title: 'Backend Engineer (Remote)' }), job('2', { title: 'Backend Engineer - Payments' })], TS);

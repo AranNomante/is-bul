@@ -1,12 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { twinLookup } from './db.ts';
-import { dropReason, screen, type SkipReason } from './filter.ts';
+import { dropReason, isStale, OWN_BOARDS, screen, type SkipReason } from './filter.ts';
 import { guard } from './guard.ts';
 import { dedupeKey, mergeLocations } from './text.ts';
 import type { Config, RawJob } from './types.ts';
 
 /** Sources whose posting URL is the employer's own page. */
-const EMPLOYER_PAGES = ['greenhouse', 'lever', 'ashby', 'websearch'];
+const EMPLOYER_PAGES = [...OWN_BOARDS, 'websearch'];
 
 function transaction(db: DatabaseSync, fn: () => void): void {
   // IMMEDIATE: a transaction that reads first and writes later fails at once, without waiting, when another command wrote in between.
@@ -22,7 +22,7 @@ function transaction(db: DatabaseSync, fn: () => void): void {
 
 /**
  * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder (`hasFolder`), no recorded event) that the
- * pre-filter now drops: older than MAX_AGE_DAYS, a blocked company, an AI interview, a blocked country, or on-site in a Turkish
+ * pre-filter now drops: older than MAX_AGE_DAYS (on a watched company's own board: gone from it that long), a blocked company, an AI interview, a blocked country, or on-site in a Turkish
  * city outside `onsiteCities`. They would only cost triage tokens. A posting still waiting for triage goes through the whole
  * pre-filter again, so a change to the lanes or keywords in config.json reaches it: it moves to its new lane, or goes when no
  * lane takes its title.
@@ -30,7 +30,7 @@ function transaction(db: DatabaseSync, fn: () => void): void {
 export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: string) => boolean): string {
   const rows = (
     db
-      .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, lane_hint, relevance FROM jobs
+      .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, last_seen, lane_hint, relevance FROM jobs
       WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)`)
       .all() as unknown as {
       id: string;
@@ -43,6 +43,7 @@ export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: 
       location: string;
       remote: number | null;
       posted_at: string | null;
+      last_seen: string;
       lane_hint: string;
       relevance: number;
     }[]
@@ -66,6 +67,7 @@ export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: 
       } else {
         reason = dropReason(job, config);
       }
+      if (OWN_BOARDS.includes(r.source) && isStale(r.last_seen)) reason ??= 'stale';
       // A tailored posting stays until the owner records what they did with it.
       if (!reason || hasFolder(r.id)) continue;
       delEval.run(r.id);

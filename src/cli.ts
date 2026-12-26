@@ -72,7 +72,8 @@ const USAGE = `is-bul (run from the repository root)
       has to find the form behind the source's sign-in. --direct leaves those last ones out and counts them.
   node src/cli.ts status <id> [<id>...] <status> [--note "..."]
       Track applications. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped|closed.
-      The first time a posting is marked applied, the date is kept for outcome --silent.
+      The first time a posting is marked applied, the date is kept for outcome --silent. With skipped, start the note with the
+      reason in a word or two ("pay", "stack: Java"): stats counts them for the postings that scored 70 or more.
   node src/cli.ts outcome <id> <kind> [date] [notes...] [--set-status]
       Record what came of an application. Kind: reply|rejection|interview|offer|followup_sent|other; date YYYY-MM-DD,
       default today. The status is kept unless --set-status (rejection, offer and interview only) sets the matching one.
@@ -98,7 +99,8 @@ const USAGE = `is-bul (run from the repository root)
       acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403, and asks a site that answered 403
       nothing more; HN, Remotive, Remote OK and LinkedIn have no check.
   node src/cli.ts stats
-      Counts by source, status and lane, and how detailed checks moved the triage's scores and verdicts.
+      Counts by source, status and lane, how detailed checks moved the triage's scores and verdicts, and why postings that
+      scored 70 or more were skipped.
   node src/cli.ts report [--out <file>]
       One offline HTML page from the database, read-only: funnel by status, what came of the applications (by posting age when
       sent, source, general or tailored CV, eligibility, score and lane), postings by source and lane, score histogram,
@@ -735,6 +737,12 @@ async function alive(refs: string[]): Promise<void> {
 
 function stats(): void {
   const q = (sql: string) => db.prepare(sql).all();
+  // Why the owner passed on postings the scoring recommended: the last `status ... skipped --note "<reason>"`, up to a colon.
+  const skipReasons: Record<string, number> = {};
+  for (const { notes } of q(`SELECT j.notes FROM jobs j JOIN evaluations e ON e.job_id = j.id WHERE j.status = 'skipped' AND e.score >= 70`) as { notes: string }[]) {
+    const why = [...notes.matchAll(/^\S+ skipped: ([^:\n]+)/gm)].at(-1)?.[1]?.trim().toLowerCase() ?? 'not recorded';
+    skipReasons[why] = (skipReasons[why] ?? 0) + 1;
+  }
   console.log(
     JSON.stringify(
       {
@@ -749,6 +757,7 @@ function stats(): void {
             ROUND(AVG(ABS(score - triage_score)), 1) AS meanScoreChange
             FROM evaluations WHERE kind = 'check' AND triage_score IS NOT NULL`)
           .get(),
+        skipReasons,
       },
       null,
       2,

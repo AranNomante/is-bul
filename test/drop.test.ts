@@ -89,6 +89,8 @@ test('dropReason names the first reason a posting is left out, or null', () => {
   };
   assert.equal(dropReason(job, lists, NOW), null);
   assert.equal(dropReason({ ...job, postedAt: daysAgo(400) }, {}, NOW), 'stale');
+  assert.equal(dropReason({ ...job, source: 'freehire', postedAt: daysAgo(400) }, {}, NOW), 'stale');
+  assert.equal(dropReason({ ...job, source: 'ashby', postedAt: daysAgo(400) }, {}, NOW), null);
   assert.equal(dropReason({ ...job, company: 'micro1' }, lists, NOW), 'blocked');
   assert.equal(dropReason({ ...job, description: 'Start with an AI interview.' }, {}, NOW), 'ai-interview');
   assert.equal(dropReason({ ...job, location: 'Karachi or remote' }, lists, NOW), 'blocked-country');

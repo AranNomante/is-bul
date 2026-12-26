@@ -109,8 +109,11 @@ export function onsiteElsewhere(job: Pick<RawJob, 'location'> & Partial<Pick<Raw
   return !(cities.length && words(cities.map((c) => escapeRe(norm(c))).join('|')).test(place));
 }
 
-/** Postings first published longer ago than this are left out: mostly evergreen or ghost listings. */
+/** Postings first published longer ago than this are left out, but on `OWN_BOARDS`: mostly evergreen or ghost listings. */
 export const MAX_AGE_DAYS = 60;
+
+/** The watched companies' own boards, which list open roles only: there an old posting is still open, so its age drops nothing. */
+export const OWN_BOARDS: string[] = ['greenhouse', 'lever', 'ashby'] satisfies RawJob['source'][];
 
 export function isStale(postedAt: string | null, now = Date.now()): boolean {
   if (!postedAt) return false;
@@ -192,7 +195,7 @@ export function inBlockedCountry(location: string, countries: BlockedCountry[] =
 export type Blocklists = Pick<Config, 'blockedCompanies' | 'blockedCountries' | 'onsiteCities' | 'skipForeignPermits' | 'skipAiInterviews'>;
 
 /**
- * Why a posting is left out regardless of lane and reach, or null: too old, a blocked company, an AI interview (unless
+ * Why a posting is left out regardless of lane and reach, or null: too old (not on the company's own board), a blocked company, an AI interview (unless
  * allowed), a location in a blocked country, a work permit or residence abroad it requires (when the owner skips those), on-site or hybrid in a Turkish city the owner does not accept.
  */
 export function dropReason(
@@ -200,7 +203,7 @@ export function dropReason(
   lists: Blocklists = {},
   now = Date.now(),
 ): 'stale' | 'blocked' | 'ai-interview' | 'blocked-country' | 'permit' | 'onsite' | null {
-  if (isStale(job.postedAt, now)) return 'stale';
+  if (!OWN_BOARDS.includes(job.source ?? '') && isStale(job.postedAt, now)) return 'stale';
   if (isBlocked(job, lists.blockedCompanies?.map((b) => b.name))) return 'blocked';
   if (lists.skipAiInterviews !== false && hasAiInterview(job.description)) return 'ai-interview';
   if (inBlockedCountry(job.location, lists.blockedCountries)) return 'blocked-country';

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { outdated, pdfName } from './pdf.ts';
+import { outdated, pdfName, webLink } from './pdf.ts';
 import { formAnswers, type SheetJob } from './sheet.ts';
 import { formPage } from './sources/forms.ts';
 import type { Contact } from './types.ts';
@@ -17,7 +17,7 @@ export interface FillerPosting {
   files: { cv: { name: string; path: string }; letter?: { name: string; path: string } };
 }
 
-const link = (url?: string): string | undefined => (url && !/^https?:/.test(url) ? `https://${url}` : url);
+const link = (url?: string): string | undefined => url && webLink(url);
 
 /** `config.json`'s contact under the names forms use. Lists give the country as Turkey or Türkiye, some with the province before it. */
 export function fillerContact(contact: Contact, homeCity: string) {

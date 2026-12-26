@@ -176,7 +176,7 @@ The session that runs the round costs more than all of these. On 2026-12-17 a ro
 
 Before any model sees a posting, is-bul drops:
 
-- postings first published more than 60 days ago (mostly evergreen or ghost listings);
+- postings first published more than 60 days ago (mostly evergreen or ghost listings), except on the own boards of the companies you watch, which list only open roles;
 - companies on `blockedCompanies`: AI-interview talent pools, AI-training gig platforms and slow talent marketplaces, each with its reason (`/profile` shows the starter list so you can keep, drop or add companies);
 - places on `blockedCountries`, which `/profile` proposes from the regions whose pay sits well below your level;
 - postings that screen applicants with an AI interview, unless `skipAiInterviews` is `false`;
@@ -401,7 +401,7 @@ Turu yürüten oturum bunların hepsinden fazla tutar. 17 Aralık 2026'da genel 
 
 Hiçbir model ilanı görmeden önce is-bul şunları düşürür:
 
-- ilk yayını 60 günden eski ilanlar (çoğu evergreen ya da hayalet ilan);
+- ilk yayını 60 günden eski ilanlar (çoğu evergreen ya da hayalet ilan); takip ettiğin şirketlerin kendi ilan sayfaları hariç, çünkü orada yalnızca açık ilanlar durur;
 - `blockedCompanies` listesindeki şirketler: AI mülakatlı aday havuzları, AI eğitim gig platformları ve yavaş aracı pazar yerleri, her biri gerekçesiyle (`/profile` başlangıç listesini gösterir; tutmak, çıkarmak ya da eklemek sana kalır);
 - `blockedCountries` listesindeki yerler: `/profile`, maaşları senin seviyenin belirgin altında kalan bölgeleri önerir;
 - `skipAiInterviews` `false` değilse, adayı AI mülakatıyla eleyen ilanlar;

@@ -38,6 +38,20 @@ export function fillContact(markdown: string, contact: Contact = {}): { text: st
   return { text, missing };
 }
 
+/** A web address as a link or a form takes it: with its scheme, and letters outside ASCII ("/in/ağa") percent-encoded. */
+export const webLink = (url: string): string => new URL(/^https?:/.test(url) ? url : `https://${url}`).href;
+
+/** The contact details as Markdown links, for the PDF: the text stays as it is, and a click opens the page or a mail. */
+export function linkContact(contact: Contact = {}): Contact {
+  const linked = { ...contact };
+  if (contact.email) linked.email = `[${contact.email}](mailto:${contact.email})`;
+  for (const field of ['linkedin', 'github', 'website'] as const) {
+    const value = contact[field];
+    if (value) linked[field] = `[${value}](<${webLink(value)}>)`;
+  }
+  return linked;
+}
+
 /** Brackets, TODOs and XX left in a document meant for an employer; Markdown links `[text](url)` are fine. */
 export function leftovers(text: string): string[] {
   const found = text.match(/\[[^\]\n]{0,40}\](?!\()|\bTODO\b|\bXX+\b/g) ?? [];
@@ -206,7 +220,7 @@ h2 { font-size: 12pt; margin: 12pt 0 4pt; border-bottom: 1px solid #999; }
 h3 { font-size: 10.5pt; margin: 8pt 0 2pt; }
 p, ul { margin: 0 0 6pt; }
 li { margin: 0 0 2pt; }
-a { color: inherit; text-decoration: none; }
+a { color: #1a4f9c; text-decoration: none; }
 </style>`;
 
 function findExecutable(names: string[], dirs: string[]): string | null {
@@ -247,11 +261,12 @@ export function findBrowser(): string | null {
  * headless browser prints it. The Markdown file is left as it is; the filled HTML goes to `tmpDir`.
  */
 export function markdownToPdf(folder: string, name: 'cv' | 'cover-letter', contact: Contact | undefined, tmpDir: string, tools: { pandoc: string; browser: string }): { pdf: string; filled: string; missing: string[]; leftovers: string[] } {
-  const { text, missing } = fillContact(readFileSync(join(folder, `${name}.md`), 'utf8'), contact);
+  const source = readFileSync(join(folder, `${name}.md`), 'utf8');
+  const { text, missing } = fillContact(source, contact);
   const md = join(tmpDir, `pdf-${name}.md`);
   const html = join(tmpDir, `pdf-${name}.html`);
   const head = join(tmpDir, 'pdf-head.html');
-  writeFileSync(md, text);
+  writeFileSync(md, fillContact(source, linkContact(contact)).text);
   writeFileSync(head, PRINT_HEAD);
   execFileSync(tools.pandoc, [md, '-s', '--metadata', `pagetitle=${name}`, '-H', head, '-o', html], { stdio: 'inherit' });
   const pdf = join(folder, pdfName(contact?.name, name));
