@@ -48,8 +48,8 @@ const SCOPES: Record<string, string>[] = [
   { source_type_exclude: 'ats', source_exclude: 'whatjobs', regions: 'eu,global', work_mode: 'remote', q_fields: 'title' },
 ];
 
-// Boards left out: many of their postings need the language named here, which the text freehire has rarely says, or a sign-up (`null`).
-const LEFT_OUT: Record<string, string | null> = { djinni: 'ukrainian', dou: 'ukrainian', devglobaljobs: null };
+// Boards left out: many of their postings need the language named here, which the text freehire has rarely says, or a sign-up or a paid account (`null`).
+const LEFT_OUT: Record<string, string | null> = { djinni: 'ukrainian', dou: 'ukrainian', cleverstaff: 'ukrainian', getmatch: 'russian', devglobaljobs: null, remjobs: null };
 
 // A posting's page on its employer's board, from freehire's `source` and `external_id`: its own link is a redirect robots.txt
 // disallows. Checked on real postings (docs/sources.md); a board missing here gets no link rather than a guessed one.
