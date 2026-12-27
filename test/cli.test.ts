@@ -39,6 +39,44 @@ test('fetch does not ask a source again within its interval after a 403', () => 
   const second = run();
   assert.doesNotMatch(second, /REQUEST/);
   assert.match(second, /kariyer: skipped/);
+  // Nor does the closed check, although the refused fetch saw none of its postings.
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, status, first_seen, last_seen)
+    VALUES ('kariyer:9', 'kariyer', 'Acme', 'Engineer', 'Remote', 'https://www.kariyer.net/is-ilani/9', '', 'k:9', 'core', 0, 'evaluated', '', '')`).run();
+  d.prepare("INSERT INTO evaluations (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at) VALUES ('kariyer:9', 'core', 100, 'eligible', '', '[]', 'apply', 'Fits.', '')").run();
+  const alive = (command: string[]) => cli(command, ['--import', pathToFileURL(stub).href]).out;
+  const held = alive(['list', '--alive', '--table']);
+  const shown = alive(['show', 'kariyer:9', '--out', 'data/tmp/shown.json', '--alive']);
+  d.prepare("UPDATE fetch_log SET last_run = ? WHERE source_key = 'refused:www.kariyer.net'").run(new Date(Date.now() - 13 * 3_600_000).toISOString());
+  const later = alive(['alive', 'kariyer:9']);
+  const again = alive(['alive', 'kariyer:9']);
+  d.exec("DELETE FROM evaluations WHERE job_id = 'kariyer:9'; DELETE FROM jobs WHERE id = 'kariyer:9'; DELETE FROM fetch_log WHERE source_key = 'kariyer' OR source_key LIKE 'refused:%'");
+  d.close();
+  assert.doesNotMatch(held + shown, /REQUEST/);
+  assert.match(held, /^kariyer:9: unknown: HTTP 403/m);
+  assert.match(later, /REQUEST/, 'after 12 h it is asked again');
+  assert.doesNotMatch(again, /REQUEST/, 'and its new refusal holds for the next command');
+});
+
+test('list --alive leaves a site alone that refused only a part of the fetch', () => {
+  const stub = join(dir, 'partly.mjs');
+  writeFileSync(stub, `let n = 0;
+    globalThis.fetch = async (url) => {
+      console.log('REQUEST', url);
+      return n++ ? new Response('', { status: 403 }) : new Response(JSON.stringify({ data: [{ public_slug: 'x', title: 'Backend Engineer', company: 'Beta', description: '' }] }));
+    };`);
+  const run = (args: string[]) => cli(args, ['--import', pathToFileURL(stub).href]).out;
+  const fetched = run(['fetch', '--only', 'freehire']);
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, status, first_seen, last_seen)
+    VALUES ('freehire:9', 'freehire', 'Acme', 'Engineer', 'Remote', 'https://freehire.me/jobs/9', '', 'f:9', 'core', 0, 'evaluated', '', '')`).run();
+  d.prepare("INSERT INTO evaluations (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at) VALUES ('freehire:9', 'core', 100, 'eligible', '', '[]', 'apply', 'Fits.', '')").run();
+  const out = run(['list', '--alive', '--table']);
+  d.exec("DELETE FROM evaluations WHERE job_id = 'freehire:9'; DELETE FROM jobs WHERE source = 'freehire'; DELETE FROM fetch_log WHERE source_key = 'freehire' OR source_key LIKE 'refused:%'");
+  d.close();
+  assert.match(fetched, /freehire: 1 fetched/);
+  assert.doesNotMatch(out, /REQUEST/);
+  assert.match(out, /^freehire:9: unknown: HTTP 403/m);
 });
 
 test('fetch starts a source\'s interval before its first request, and takes it back when the source fails', () => {
@@ -225,6 +263,90 @@ test("alive closes a posting only when its employer's page is gone, and never an
   d.close();
   assert.match(out, /freehire:gone: closed: HTTP 404 from the employer's page; freehire:gone -> closed/);
   assert.deepEqual(status, ['freehire:gone closed', 'freehire:lever evaluated', 'freehire:sent applied', 'freehire:there evaluated']);
+});
+
+test('list --alive leaves out the closed ones no fetch saw lately, and marks a company applied to before', () => {
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  const add = d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, status, first_seen, last_seen, applied_at)
+    VALUES (?1, 'freehire', ?2, 'Engineer', 'Remote', 'https://freehire.me/jobs/' || ?1, '', ?1, 'core', 0, ?3, ?4, ?4, ?5)`);
+  const old = '2026-12-01T00:00:00.000Z';
+  const fresh = new Date().toISOString();
+  add.run('freehire:gone', 'Gone', 'evaluated', old, null);
+  add.run('freehire:gone2', 'Gone', 'evaluated', old, null);
+  add.run('freehire:open', 'Beta Inc.', 'evaluated', old, null);
+  add.run('freehire:fresh', 'Fresh', 'evaluated', fresh, null);
+  // Seen half a day ago, but not by the fetch an hour ago.
+  add.run('freehire:gone3', 'Missed', 'evaluated', new Date(Date.now() - 12 * 3_600_000).toISOString(), null);
+  d.prepare("INSERT INTO fetch_log (source_key, last_run) VALUES ('freehire', ?)").run(new Date(Date.now() - 3_600_000).toISOString());
+  add.run('freehire:sent', 'Beta - Hiring Worldwide', 'applied', old, new Date(2026, 11, 15, 0, 30).toISOString());
+  const evaluate = d.prepare(`INSERT INTO evaluations (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at) VALUES (?, 'core', ?, 'eligible', '', '[]', 'apply', 'Fits.', ?)`);
+  for (const [id, score] of [['gone', 99], ['gone2', 98], ['open', 97], ['fresh', 96], ['gone3', 95]] as const) evaluate.run(`freehire:${id}`, score, fresh);
+  const stub = join(dir, 'closed.mjs');
+  writeFileSync(stub, "globalThis.fetch = async (url) => { console.log('REQUEST', url); return new Response(JSON.stringify({ data: { closed_at: /gone/.test(url) ? '2026-12-18' : null } })); };");
+  // One row at a time, so each posting that moves up is asked as well.
+  const { out } = cli(['list', '--status', 'evaluated', '--sort', 'score', '--limit', '1', '--alive', '--table'], ['--import', pathToFileURL(stub).href]);
+  const wide = cli(['list', '--status', 'evaluated', '--alive', '--table'], ['--import', pathToFileURL(stub).href]).out;
+  d.exec("DELETE FROM evaluations WHERE job_id LIKE 'freehire:%'; DELETE FROM jobs WHERE source = 'freehire'; DELETE FROM fetch_log WHERE source_key = 'freehire'");
+  d.close();
+  assert.match(out, /freehire:gone -> closed[^]*freehire:gone2 -> closed[^]*\n\n\| # \|/);
+  assert.match(out, /\| 1 \| 97 \|.*Beta Inc\. - Engineer\]\([^)]*\) \(applied here 1x, last 2026-12-15\)/);
+  assert.doesNotMatch(out, /open: /, 'only the closed ones are named');
+  assert.match(wide, /Fresh/);
+  assert.doesNotMatch(wide, /REQUEST.*fresh/, 'the last fetch saw it');
+  assert.match(wide, /freehire:gone3 -> closed/, 'the last fetch missed it');
+});
+
+test('list --alive keeps a refusal and the kariyer.net pause when postings move up', () => {
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  const add = d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, status, first_seen, last_seen)
+    VALUES (?1, ?2, 'Moved', 'Engineer', 'Remote', 'https://' || ?2 || '.test/' || ?1, '', ?1, 'core', 0, 'evaluated', '', '')`);
+  const evaluate = d.prepare(`INSERT INTO evaluations (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at) VALUES (?, 'core', ?, 'eligible', '', '[]', 'apply', 'Fits.', '')`);
+  // Two rows a pass: the closed first one lets the third move up, and so on.
+  const ids = ['kariyer:11', 'himalayas:acme:one', 'kariyer:12', 'himalayas:acme:two'];
+  ids.forEach((id, i) => { add.run(id, id.split(':')[0] as string); evaluate.run(id, 100 - i); });
+  const stub = join(dir, 'moved.mjs');
+  writeFileSync(stub, `globalThis.fetch = async (url) => {
+    console.log('REQUEST', Date.now(), new URL(url).host);
+    return /himalayas/.test(url) ? new Response('', { status: 403 }) : new Response('İlan yayından kaldırılmıştır');
+  };`);
+  const { out } = cli(['list', '--status', 'evaluated', '--min', '97', '--sort', 'score', '--limit', '2', '--alive'], ['--import', pathToFileURL(stub).href]);
+  for (const id of ids) {
+    d.prepare('DELETE FROM evaluations WHERE job_id = ?').run(id);
+    d.prepare('DELETE FROM jobs WHERE id = ?').run(id);
+  }
+  d.exec("DELETE FROM fetch_log WHERE source_key LIKE 'refused:%'");
+  d.close();
+  const requests = [...out.matchAll(/REQUEST (\d+) (\S+)/g)].map(([, at, host]) => ({ at: Number(at), host: host as string }));
+  assert.equal(requests.filter((r) => r.host.includes('himalayas')).length, 1, out);
+  assert.match(out, /^himalayas:acme:one: unknown: HTTP 403/m, 'a check that failed is named');
+  const [first, second] = requests.filter((r) => r.host.includes('kariyer')).map((r) => r.at) as [number, number];
+  assert.ok(second - first >= 2900, `${second - first} ms apart`);
+});
+
+test('sheet names the page of a form that was read and needs no answers', () => {
+  const folder = join(dir, 'out', 'greenhouse_acme_1');
+  mkdirSync(folder, { recursive: true });
+  const file = join(dir, 'data', 'tmp', 'apply-form-greenhouse_acme_1.txt');
+  writeFileSync(file, 'https://jobs.ashbyhq.com/acme/1/application?utm_source=x\nName (text)\n');
+  // An older link's form, read in code, does not win over the one read since.
+  const older = file.replace('.txt', '.json');
+  writeFileSync(older, JSON.stringify({ formUrl: 'https://job-boards.greenhouse.io/acme/jobs/1' }));
+  utimesSync(older, 1e9, 1e9);
+  const { out } = cli(['sheet', 'greenhouse:acme:1', '--save']);
+  rmSync(file);
+  rmSync(older);
+  rmSync(folder, { recursive: true });
+  assert.match(out, /^Form: https:\/\/jobs\.ashbyhq\.com\/acme\/1\/application/m);
+  assert.doesNotMatch(out, /WARNING: form not read/);
+});
+
+test('form --url drops the form read from another link, and keeps the one of the same link', () => {
+  const file = join(dir, 'data', 'tmp', 'apply-form-greenhouse_acme_1.txt');
+  writeFileSync(file, 'https://jobs.acme.test/1\nName (text)\n');
+  cli(['form', 'greenhouse:acme:1', '--url', 'https://jobs.acme.test/1']);
+  assert.ok(existsSync(file));
+  cli(['form', 'greenhouse:acme:1', '--url', 'https://jobs.acme.test/2']);
+  assert.ok(!existsSync(file));
 });
 
 test('fetch deletes files in data/tmp older than 30 days, and no newer one or folder', () => {

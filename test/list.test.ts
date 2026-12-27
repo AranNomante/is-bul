@@ -3,17 +3,18 @@ import { test } from 'node:test';
 import { openDb } from '../src/db.ts';
 import { AGE_DAYS, FRESH_POINTS, formLabel, listTable, ORDER, shortSummary } from '../src/list.ts';
 
-const row = { id: 'hn:1', source: 'hn', company: 'Acme', title: 'Backend | Platform', url: 'https://acme.example', direct: 1, apply_questions: null, status: 'evaluated', lane: 'core', score: 80, remote: 'eligible', verdict: 'apply', summary: 'Fits.\nNo gaps.', posted: '2026-12-01', age_days: 14 };
+const row = { id: 'hn:1', source: 'hn', company: 'Acme', title: 'Backend | Platform', url: 'https://acme.example', direct: 1, apply_questions: null, status: 'evaluated', lane: 'core', score: 80, remote: 'eligible', verdict: 'apply', summary: 'Fits.\nNo gaps.', posted: '2026-12-01', age_days: 14, last_seen: '' };
 
 test('listTable numbers the rows, escapes pipes, links each posting and marks the new and the old ones', () => {
   assert.equal(
-    listTable([row, { ...row, id: 'hn:2', title: 'Backend [EMEA]', url: 'https://acme.example/jobs/1 (new)', apply_questions: 2, score: 70, age_days: 22 }, { ...row, id: 'hn:3', age_days: 3 }]),
+    listTable([row, { ...row, id: 'hn:2', title: 'Backend [EMEA]', url: 'https://acme.example/jobs/1 (new)', apply_questions: 2, score: 70, age_days: 22 }, { ...row, id: 'hn:3', age_days: 3, applied_before: { times: 2, last: '2026-12-15' } }, { ...row, id: 'hn:4', applied_before: { times: 1, last: null } }]),
     [
       '| # | Score | Verdict | Posting | Form | Remote | Age | Summary | Id |',
       '|---|---|---|---|---|---|---|---|---|',
-      '| 1 | 80 | apply | [Acme - Backend \\| Platform](https://acme.example) | direct | eligible | 14d | Fits. | hn:1 |',
-      '| 2 | 70 | apply | [Acme - Backend \\[EMEA\\]](https://acme.example/jobs/1%20%28new%29) | 2 questions | eligible | 22d (old) | Fits. | hn:2 |',
-      '| 3 | 80 | apply | [Acme - Backend \\| Platform](https://acme.example) | direct | eligible | 3d (new) | Fits. | hn:3 |',
+      '| 1 | 80 | apply | [Acme - Backend \\| Platform](https://acme.example) | direct | eligible | 14d | Fits. No gaps. | hn:1 |',
+      '| 2 | 70 | apply | [Acme - Backend \\[EMEA\\]](https://acme.example/jobs/1%20%28new%29) | 2 questions | eligible | 22d (old) | Fits. No gaps. | hn:2 |',
+      '| 3 | 80 | apply | [Acme - Backend \\| Platform](https://acme.example) (applied here 2x, last 2026-12-15) | direct | eligible | 3d (new) | Fits. No gaps. | hn:3 |',
+      '| 4 | 80 | apply | [Acme - Backend \\| Platform](https://acme.example) (applied here 1x) | direct | eligible | 14d | Fits. No gaps. | hn:4 |',
     ].join('\n'),
   );
 });
@@ -26,11 +27,11 @@ test('formLabel says what applying takes', () => {
   assert.equal(formLabel({ source: 'kariyer', direct: 1, apply_questions: null }), 'email');
 });
 
-test('shortSummary keeps the first sentence, at most 160 characters', () => {
-  assert.equal(shortSummary('Pays 75,000-100,000 USD.\nOne gap.'), 'Pays 75,000-100,000 USD.');
+test('shortSummary keeps the warning after the first sentence, at most 300 characters', () => {
+  assert.equal(shortSummary('Remote in Turkey.\nMonthly meetings in Istanbul.'), 'Remote in Turkey. Monthly meetings in Istanbul.');
   assert.equal(shortSummary('No full stop here'), 'No full stop here');
-  const long = shortSummary(`${'word '.repeat(50)}end.`);
-  assert.equal(long.length, 160);
+  const long = shortSummary(`${'word '.repeat(80)}end.`);
+  assert.ok(long.length <= 300 && long.length > 290);
   assert.match(long, /\.\.\.$/);
 });
 

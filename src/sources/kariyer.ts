@@ -154,7 +154,7 @@ export async function fetchKariyer(config: Config, db: DatabaseSync): Promise<Ra
   // A stored description without a blank line is card text only: toRawJob adds the detail after one.
   const rows = db.prepare("SELECT id, description, status FROM jobs WHERE source = 'kariyer'").all() as { id: string; description: string; status: string }[];
   const twinOf = twinLookup(db);
-  const known = new Set(jobs.filter((j) => twinOf(dedupeKey(j.company, j.title))));
+  const known = new Set(jobs.filter((j) => twinOf(dedupeKey(j.company, j.title), false, j.postedAt)));
   const stored = new Map(rows.map((r) => [r.id, !r.description.includes('\n\n') && !['skipped', 'rejected', 'closed'].includes(r.status)]));
   const stub = (j: RawJob): boolean | undefined => stored.get(`kariyer:${j.externalId}`);
   const home = norm(config.homeCity);

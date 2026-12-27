@@ -108,6 +108,19 @@ const COMPANY_SUFFIX = /[,.]?\s+(inc|llc|ltd|limited|gmbh|corp|corporation|plc|b
 // `slug` drops the signs that tell C, C++ and C# apart.
 const LANGUAGE_SIGNS: [RegExp, string][] = [[/\bc\+\+/gi, 'c plus plus'], [/\b([cf])#/gi, '$1 sharp']];
 
+/** The note `alive` leaves on a posting it closed (the reasons in src/sources/alive.ts, after "<date> closed: "), as the last line of `notes`. */
+export const closedByAlive = (notes: string): boolean =>
+  /^\S+ closed: (?:HTTP (?:404|410) from|no longer on the Ashby board|kariyer\.net says|freehire marks it)/.test(notes.trimEnd().split('\n').at(-1) as string);
+
+/** One company under the names its boards give it: "Acme Inc." and "Acme - Hiring Worldwide" are both "acme". */
+const companyKey = (company: string): string => slug((company.trim().split(/\s+[-–—|(]/)[0] as string).replace(COMPANY_SUFFIX, ''));
+
+/** Whether two names are one company's, also when one is the longer form of the other: "Acme" and "Acme Labs". */
+export function sameCompany(a: string, b: string): boolean {
+  const [short, long] = [companyKey(a), companyKey(b)].sort((x, y) => x.length - y.length) as [string, string];
+  return short !== '' && (short === long || (short.length >= 3 && long.startsWith(`${short}-`)));
+}
+
 /** The same company and title from two sources count as one posting. */
 export const dedupeKey = (company: string, title: string): string =>
   `${slug(company.trim().replace(COMPANY_SUFFIX, ''))}:${slug(LANGUAGE_SIGNS.reduce((t, [re, name]) => t.replace(re, name), title))}`;

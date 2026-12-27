@@ -227,6 +227,27 @@ test('storeJobs leaves a closed posting closed when the role is stored from anot
   assert.deepEqual(rows(db, 'SELECT id, status FROM jobs ORDER BY id'), [{ id: 'greenhouse:acme:1', status: 'new' }, { id: 'himalayas:acme:9', status: 'new' }]);
 });
 
+test('storeJobs takes a copy of a posting the owner closed as a duplicate, unless it was published later or alive closed the posting', () => {
+  const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  const stored = (notes: string, postedAt: string | null) => {
+    const db = openDb(':memory:');
+    storeJobs(db, config, 'linkedin', [job('1', { source: 'linkedin', postedAt: day(6) })], day(5));
+    db.prepare("UPDATE jobs SET status = 'closed', notes = ?").run(notes);
+    storeJobs(db, config, 'freehire', [job('2', { source: 'freehire', postedAt })], day(0));
+    return rows(db, 'SELECT id, status FROM jobs ORDER BY id').map((r) => `${r.id} ${r.status}`).join();
+  };
+  const [same, both] = ['linkedin:1 closed', 'freehire:2 new,linkedin:1 closed'];
+  assert.equal(stored('', day(6)), same);
+  assert.equal(stored('2026-12-01 closed: filled, says the recruiter\n', day(6)), same);
+  assert.equal(stored('', day(1)), both, 'the role opened again');
+  assert.equal(stored('', null), both, 'no date to go by');
+  const kariyer = { id: 'kariyer:1', source: 'kariyer', url: '' };
+  const freehire = { id: 'freehire:1', source: 'freehire', url: '' };
+  for (const reason of [judgeAlive(freehire, 404, ''), judgeAlive(freehire, 200, '{"data":{"closed_at":"2026-12-01"}}'), judgeAlive(kariyer, 200, 'İlan yayından kaldırılmıştır')].map((a) => a.reason)) {
+    assert.equal(stored(`2026-12-01 closed: ${reason}\n`, day(6)), both, reason);
+  }
+});
+
 test('removeDropped counts the age of a posting without a date from the day it was last seen', () => {
   const db = openDb(':memory:');
   const seen = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();

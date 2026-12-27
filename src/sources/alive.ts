@@ -57,9 +57,6 @@ export function boardJob(url: string): StoredJob | null {
   return job ? { id: `ashby:${org}:${job}`, source: 'ashby', url } : null;
 }
 
-/** The note `alive` leaves on a posting that is gone from its board (the reasons below, after "<date> closed: "). */
-export const GONE_NOTE = /^\S+ closed: (?:HTTP (?:404|410) from|no longer on the Ashby board)/;
-
 /** kariyer.net's notice on a posting the employer took down ("İlan yayından kaldırılmıştır"). */
 const KARIYER_CLOSED = /yayından kaldırılmıştır/i;
 

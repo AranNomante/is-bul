@@ -3,8 +3,7 @@ import { twinLookup } from './db.ts';
 import { dropReason, isStale, MAX_AGE_DAYS, OFF_BOARD_DAYS, OWN_BOARDS, screen, type SkipReason } from './filter.ts';
 import { guard } from './guard.ts';
 import { localDate } from './outcome.ts';
-import { GONE_NOTE } from './sources/alive.ts';
-import { dedupeKey, mergeLocations } from './text.ts';
+import { closedByAlive, dedupeKey, mergeLocations } from './text.ts';
 import { transaction } from './transaction.ts';
 import type { Config, RawJob } from './types.ts';
 
@@ -149,7 +148,7 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
       const page = job.applyUrl ?? (EMPLOYER_PAGES.includes(job.source) ? job.url : null);
       if (old) {
         // Only what `alive` closed (the owner's own "closed" stays), and only when no other source brought the role meanwhile.
-        if (old.status === 'closed' && OWN_BOARDS.includes(job.source) && GONE_NOTE.test(old.notes.trimEnd().split('\n').at(-1) as string) && !twinOf(key, true)) {
+        if (old.status === 'closed' && OWN_BOARDS.includes(job.source) && closedByAlive(old.notes) && !twinOf(key, true)) {
           reopen.run(`${localDate(new Date(ts))} opened again: back on its board\n`, id);
           old.status = 'evaluated';
           reopened++;
@@ -161,7 +160,7 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
         }
         continue;
       }
-      const twin = twinOf(key, page !== null);
+      const twin = twinOf(key, page !== null, job.postedAt);
       if (twin) {
         touch.run(ts, twin.id);
         // A flagged duplicate gives nothing: its text would reach the agents, and its link the owner, without the owner's yes.

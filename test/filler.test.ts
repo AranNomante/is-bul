@@ -246,6 +246,14 @@ test('fillerContact encodes an address and keeps text that is none', () => {
   assert.deepEqual([linkedin, website], ['https://linkedin.com/in/a%C4%9Fa', 'coming soon']);
 });
 
+test('writeFiller opens the form that was read when form.md names none', () => {
+  const folder = join(dir, 'acme_6');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'Ada-Lovelace-CV.pdf'), 'pdf');
+  const job = { id: 'acme:6', company: 'Acme', title: 'Engineer', url: 'https://board.test/acme/6', form_url: 'https://jobs.ashbyhq.com/acme/6/application', status: 'evaluated' };
+  assert.deepEqual(writeFiller(join(dir, 'filler-form'), [{ job, folder }], contact, 'Izmir')[0]?.urls, [job.form_url, job.url]);
+});
+
 // Two sessions may write it at once: one must not delete what the other is copying.
 test('writeFiller deletes only the PDFs of postings it no longer holds', () => {
   const folder = join(dir, 'acme_5');

@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { agentTarget, type AiTarget, type Posting, runAgent, scoreBatch } from './ai.ts';
 import { openDb, ROOT } from './db.ts';
 import { LANES, saveEvaluations, validate, VERDICTS } from './evals.ts';
-import { statusAsker } from './http.ts';
+import { refusedHosts, statusAsker } from './http.ts';
 import { appliedPostings } from './inbox.ts';
 import { checkMail, mailParts, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, localDate, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
@@ -21,7 +21,7 @@ import { sourceTasks } from './sources/index.ts';
 import { PAUSE_MS } from './sources/kariyer.ts';
 import { parseWebResults } from './sources/websearch.ts';
 import { logFetch, removeDropped, storeJobs } from './store.ts';
-import { excerpt, hiringEmail } from './text.ts';
+import { excerpt, hiringEmail, sameCompany } from './text.ts';
 import type { Config } from './types.ts';
 import { evalRows, GOOD_FIT_SCORE, rankGaps } from './upskill.ts';
 
@@ -67,13 +67,16 @@ const USAGE = `is-bul (run from the repository root)
       One agent of .claude/agents on another AI platform's API, with the prompt the skills give it: the files it reads are
       sent along, the files the prompt names are written. Not company-contact or web-posting-search, which need the web.
       For both, --ai openai|google|anthropic|openrouter|ollama, or "ai" in config.json; the API key comes from the environment.
-  node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--direct] [--sort newest|score] [--table|--json]
+  node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--direct] [--alive] [--sort newest|score] [--table|--json]
       Evaluated postings, newest first and best score first among equal ages (--sort score: best score first, then
       freshest, then remote before on-site; without --sort, config.json's application.listSort), with each posting's age in days (since first published, or first seen when
       the source gives no date); --days counts back from the evaluation date. --table prints a numbered Markdown table with
       each posting's link, new postings (3 days) and those over 21 days old marked; its Form column says what applying takes: how many questions the
       form requires beyond name, contact details and CV, "direct" when that is unknown, "email", or "your link" when the owner
       has to find the form behind the source's sign-in. --direct leaves those last ones out and counts them.
+      With --table or --json, a company the owner applied to before is marked with how often and when last. --alive first runs alive on the listed
+      postings that their source's last fetch, or every fetch of the last day, did not see, and leaves out the closed ones;
+      those and the ones it could not check are named above the list.
   node src/cli.ts status <id> [<id>...] <status> [--note "..."]
       Track applications. Status: new|evaluated|saved|applied|interview|offer|rejected|skipped|closed.
       The first time a posting is marked applied, the date is kept for outcome --silent. With skipped, start the note with the
@@ -100,8 +103,8 @@ const USAGE = `is-bul (run from the repository root)
       One request per posting to its source, and one to its employer's board or page when freehire gave it: prints open,
       closed or unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice, freehire's closed date) a posting not yet
-      acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403, and asks a site that answered 403
-      nothing more; HN, Remotive, Remote OK and LinkedIn have no check.
+      acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403, and asks a site that answered 403,
+      to it or to fetch in the last 12 h, nothing more; HN, Remotive, Remote OK and LinkedIn have no check.
   node src/cli.ts stats
       Counts by source, status and lane, how detailed checks moved the triage's scores and verdicts, why postings that
       scored 70 or more were skipped, and the open postings with an outdated score: how many pending --rescore would give, how
@@ -260,6 +263,7 @@ async function fetchAll(): Promise<void> {
       if (!refused) logFetch(db, t.key, last?.last_run ?? new Date(0).toISOString());
       console.log(`${t.key}: ERROR ${e instanceof Error ? e.message : e}${refused ? `; refused, not asked again for ${t.minHours} h` : ''}`);
     }
+    logRefusals();
   });
   const removed = removeDropped(db, config, (id) => existsSync(outFolder(id)), read);
   await completeRecruiteeLinks();
@@ -554,22 +558,50 @@ async function agent(name: string, prompt: string): Promise<void> {
   if (problems.length) process.exitCode = 1;
 }
 
-function list(): void {
+/** Marks each row whose company the owner has applied to before, whatever name a board gives it. */
+function markAppliedBefore(rows: ListRow[]): void {
+  const sent = db.prepare("SELECT id, company, applied_at FROM jobs WHERE status IN ('applied', 'interview', 'offer', 'rejected')").all() as unknown as { id: string; company: string; applied_at: string | null }[];
+  for (const r of rows) {
+    const same = sent.filter((s) => s.id !== r.id && sameCompany(s.company, r.company));
+    if (same.length) r.applied_before = { times: same.length, last: same.map((s) => (s.applied_at ? localDate(new Date(s.applied_at)) : '')).sort().at(-1) || null };
+  }
+}
+
+async function list(): Promise<void> {
+  if (opts.alive && opts.json) fail('--alive prints the postings that closed, so it does not go with --json');
   const since = opts.days ? new Date(Date.now() - int(opts.days, 0) * 86_400_000).toISOString() : '';
   // Newest posting first by default, since most hiring happens in a posting's first weeks (src/list.ts); the owner may prefer score.
   const configured = existsSync(join(ROOT, 'config.json')) ? readConfig().application?.listSort : undefined;
   const sort = opts.sort ?? (configured && Object.hasOwn(ORDER, configured) ? configured : 'newest');
   const order = ORDER[sort as keyof typeof ORDER];
-  const all = db
-    .prepare(`SELECT j.id, j.source, j.company, j.title, coalesce(nullif(j.apply_url, ''), j.url) AS url, ${DIRECT} AS direct, j.apply_questions,
+  const query = db
+    .prepare(`SELECT j.id, j.source, j.company, j.title, j.last_seen, coalesce(nullif(j.apply_url, ''), j.url) AS url, ${DIRECT} AS direct, j.apply_questions,
         j.status, e.lane, e.score, e.remote, e.verdict, e.summary, COALESCE(j.posted_at, j.first_seen) AS posted, ${AGE_DAYS} AS age_days
       FROM jobs j JOIN evaluations e ON e.job_id = j.id
       WHERE (?1 IS NULL OR e.lane = ?1) AND e.score >= ?2 AND (?3 IS NULL OR e.verdict = ?3)
         AND (?4 IS NULL OR j.status = ?4) AND e.evaluated_at >= ?5
-      ORDER BY ${order}`)
-    .all(opts.lane ?? null, int(opts.min, 0), opts.verdict ?? null, opts.status ?? null, since) as unknown as ListRow[];
-  const matching = opts.direct ? all.filter((r) => r.direct) : all;
-  const rows = matching.slice(0, int(opts.limit, 30));
+      ORDER BY ${order}`);
+  const read = () => {
+    const all = query.all(opts.lane ?? null, int(opts.min, 0), opts.verdict ?? null, opts.status ?? null, since) as unknown as ListRow[];
+    const matching = opts.direct ? all.filter((r) => r.direct) : all;
+    return { all, matching, rows: matching.slice(0, int(opts.limit, 30)) };
+  };
+  let { all, matching, rows } = read();
+  // One request per posting shown that its source's last fetch did not see, or none of the last day did; the ones that move up when it is closed are asked too.
+  const asked = new Set<string>();
+  const fetched = new Map((db.prepare('SELECT source_key, last_run FROM fetch_log').all() as { source_key: string; last_run: string }[]).map((f) => [f.source_key, f.last_run]));
+  // A watched board is logged as "<source>:<board>", the start of its postings' ids.
+  const lastFetch = (r: ListRow) => fetched.get(r.source) ?? fetched.get(r.id.split(':', 2).join(':')) ?? '';
+  while (opts.alive) {
+    const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+    const unseen = rows.filter((r) => !asked.has(r.id) && (r.last_seen < dayAgo || r.last_seen < lastFetch(r)) && ['new', 'evaluated', 'saved'].includes(r.status)).map((r) => r.id);
+    if (!unseen.length) break;
+    for (const id of unseen) asked.add(id);
+    await alive(unseen, true);
+    ({ all, matching, rows } = read());
+  }
+  if (asked.size) console.log('');
+  markAppliedBefore(rows);
   if (opts.json) {
     console.log(JSON.stringify(rows, null, 2));
     return;
@@ -715,10 +747,22 @@ function mailCheck(files: string[]): void {
 // Workday answers 429 to every request of this tool.
 const UNSURE_PAGE = /^https:\/\/(?:jobs\.lever\.co|[^/]+\.myworkdayjobs\.com)\/|\.recruitee\.com\/o\/\d+$/;
 
-/** One request per posting, and one to its employer's page when that is known; with several, each line starts with the posting's id. */
-async function alive(refs: string[]): Promise<void> {
-  const ask = statusAsker();
-  let kariyerAsked = false;
+// For the whole command: `list --alive` calls `alive` more than once, and a refusal and kariyer.net's pause hold across the calls.
+// A host that answered 403 to any command in the last REFUSED_HOURS is not asked either.
+const REFUSED_HOURS = 12;
+const ask = statusAsker(undefined, new Set(
+  (db.prepare("SELECT substr(source_key, 9) AS host FROM fetch_log WHERE source_key LIKE 'refused:%' AND last_run > ?").all(new Date(Date.now() - REFUSED_HOURS * 3_600_000).toISOString()) as { host: string }[]).map((r) => r.host),
+));
+let kariyerAsked = false;
+
+/** Keeps the hosts that have answered 403 since the last call, in fetch_log as "refused:<host>". */
+function logRefusals(): void {
+  for (const host of refusedHosts) logFetch(db, `refused:${host}`, now());
+  refusedHosts.clear();
+}
+
+/** One request per posting, and one to its employer's page when that is known; with several, each line starts with the posting's id. `quiet` leaves out the open ones and those of a source without a check. */
+async function alive(refs: string[], quiet = false): Promise<void> {
   for (const ref of refs) {
     const job = db.prepare('SELECT id, source, url, apply_url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
       | { id: string; source: string; url: string; apply_url: string | null; status: string }
@@ -732,7 +776,7 @@ async function alive(refs: string[]): Promise<void> {
     const prefix = refs.length > 1 ? `${job.id}: ` : '';
     const request = aliveRequest(job);
     if (!request) {
-      console.log(`${prefix}unknown: no closed check for ${job.source}`);
+      if (!quiet) console.log(`${prefix}unknown: no closed check for ${job.source}`);
       continue;
     }
     let result: Alive;
@@ -756,6 +800,7 @@ async function alive(refs: string[]): Promise<void> {
     } catch (e) {
       result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };
     }
+    logRefusals();
     // An application keeps its status; only a posting the owner has not acted on becomes closed.
     let marked = '';
     if (result.state === 'closed' && ['new', 'evaluated', 'saved'].includes(job.status)) {
@@ -764,7 +809,7 @@ async function alive(refs: string[]): Promise<void> {
     } else if (result.state === 'closed') {
       marked = `; status ${job.status} kept`;
     }
-    console.log(`${prefix}${result.state}: ${result.reason}${marked}`);
+    if (!quiet || result.state !== 'open') console.log(`${quiet ? `${job.id}: ` : prefix}${result.state}: ${result.reason}${marked}`);
   }
 }
 
@@ -861,6 +906,8 @@ async function form(ids: string[]): Promise<void> {
     const prefix = ids.length > 1 ? `${job.id}: ` : '';
     // The owner's link is kept, so nobody asks for it twice; but not on a Himalayas posting, whose terms want its own link shown.
     if (opts.url && job.source !== 'himalayas') db.prepare('UPDATE jobs SET apply_url = ? WHERE id = ?').run(opts.url, job.id);
+    // The form of another link is not this one's.
+    for (let old = formFile(job.id); opts.url && old && savedFormUrl(job.id) !== opts.url; old = formFile(job.id)) rmSync(old);
     const url = opts.url ?? (job.apply_url || job.url);
     const [, token, jobId] = job.id.split(':');
     const host = formHost(url);
@@ -1028,13 +1075,26 @@ function pdfOne(ref: string, tools: { pandoc: string; browser: string }): void {
   if (job && !['applied', 'interview', 'offer', 'rejected'].includes(job.status)) say(`After applying: node src/cli.ts status ${job.id} applied`);
 }
 
+/** The form `/apply` read last for a posting: from `form` as JSON, or as text from the browser. */
+const formFile = (id: string): string | undefined =>
+  ['json', 'txt'].map((ext) => join(ROOT, 'data', 'tmp', `apply-form-${fileId(id)}.${ext}`)).filter((f) => existsSync(f))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+
+/** That form's own page. A link the owner pasted for a Himalayas posting is stored nowhere else (see `form`), and a form with only the usual fields gets no form.md. */
+function savedFormUrl(id: string): string | undefined {
+  const file = formFile(id);
+  if (!file) return undefined;
+  const text = readFileSync(file, 'utf8');
+  return file.endsWith('.json') ? (JSON.parse(text) as { formUrl?: string }).formUrl : text.match(/^\s*(https?:\/\/\S+)/)?.[1];
+}
+
 const FILLER = join(ROOT, 'out', 'filler');
 
 /** Every posting with a CV PDF that waits for the owner to apply. */
 function updateFiller(): ReturnType<typeof writeFiller> {
   const jobs = db.prepare("SELECT id, company, title, url, apply_url, status FROM jobs WHERE status IN ('new', 'evaluated', 'saved')").all() as unknown as SheetJob[];
   const { contact = {}, homeCity } = readConfig();
-  return writeFiller(FILLER, jobs.map((job) => ({ job, folder: outFolder(job.id) })), contact, homeCity);
+  return writeFiller(FILLER, jobs.map((job) => ({ job: { ...job, form_url: savedFormUrl(job.id) }, folder: outFolder(job.id) })), contact, homeCity);
 }
 
 /** `filler [<id>...]`: src/filler.ts. */
@@ -1066,12 +1126,12 @@ function sheet(refs: string[], save = !!opts.save): void {
       return;
     }
     const rel = relative(ROOT, folder).replaceAll('\\', '/');
+    if (job) job.form_url = savedFormUrl(job.id);
     if (!save) {
       console.log(applySheet(folder, rel, job).join('\n'));
       return;
     }
-    const formFile = (ext: string) => join(ROOT, 'data', 'tmp', `apply-form-${fileId(job?.id ?? '')}.${ext}`);
-    const formRead = !!job && (existsSync(join(folder, 'form.md')) || existsSync(formFile('json')) || existsSync(formFile('txt')));
+    const formRead = !!job && (existsSync(join(folder, 'form.md')) || !!formFile(job.id));
     const { markdown, brief } = sheetFiles(folder, rel, job, readConfig().contact, formRead);
     writeFileSync(join(folder, 'sheet.md'), markdown);
     console.log(brief.join('\n'));
@@ -1112,7 +1172,7 @@ switch (command) {
     await agent(args[0] as string, args.slice(1).join('\n')).catch((e: Error) => fail(e.message));
     break;
   case 'list':
-    list();
+    await list();
     break;
   case 'status':
     arg(1, 'status <id> [<id>...] <status>');

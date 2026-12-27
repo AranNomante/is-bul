@@ -131,7 +131,7 @@ export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<R
   for (const j of jobs.values()) {
     const id = `linkedin:${j.externalId}`;
     // The same role stored from another source or city: its text is there already.
-    if ((twinOf(dedupeKey(j.company, j.title))?.id ?? id) !== id) stored.add(id);
+    if ((twinOf(dedupeKey(j.company, j.title), false, j.postedAt)?.id ?? id) !== id) stored.add(id);
   }
   // Only postings with their text are returned: a card alone would be triaged on its title, then again once the text
   // comes. Cards left without text this run come back in a later search. Stored ones are returned to mark them seen.
