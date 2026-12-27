@@ -48,6 +48,9 @@ const SCOPES: Record<string, string>[] = [
   { source_type_exclude: 'ats', source_exclude: 'whatjobs', regions: 'eu,global', work_mode: 'remote', q_fields: 'title' },
 ];
 
+// Boards left out: many of their postings need the language named here, which the text freehire has rarely says, or a sign-up (`null`).
+const LEFT_OUT: Record<string, string | null> = { djinni: 'ukrainian', dou: 'ukrainian', devglobaljobs: null };
+
 // A posting's page on its employer's board, from freehire's `source` and `external_id`: its own link is a redirect robots.txt
 // disallows. Checked on real postings (docs/sources.md); a board missing here gets no link rather than a guessed one.
 // shortcut: a Lever board hosted in the EU (8 of 71 tried) answers on jobs.eu.lever.co only, so its link is dead; try that host
@@ -135,6 +138,7 @@ export function morePages(got: number, page: number, total?: number): boolean {
 // Terms: without an API plan, for personal and non-commercial use; robots.txt disallows /api/v1/go/, never requested.
 export async function fetchFreehire(config: Config): Promise<RawJob[]> {
   const jobs = new Map<string, RawJob>();
+  const leftOut = Object.keys(LEFT_OUT).filter((board) => !config.languages?.includes(LEFT_OUT[board] ?? ''));
   // A search the site turns down is left out; any other failure ends the run, in every scope. The postings read so far are kept.
   let failed: Error | undefined;
   let stopped = false;
@@ -163,7 +167,7 @@ export async function fetchFreehire(config: Config): Promise<RawJob[]> {
           break;
         }
         const data = res.data ?? [];
-        for (const j of data) if (!jobs.has(j.public_slug)) jobs.set(j.public_slug, toRawJob(j));
+        for (const j of data) if (!jobs.has(j.public_slug) && !leftOut.includes(j.source ?? '')) jobs.set(j.public_slug, toRawJob(j));
         if (!morePages(data.length, page, res.meta?.total)) break;
       }
     }

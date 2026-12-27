@@ -357,7 +357,7 @@ function emit(data: unknown, note: string, file = opts.out): void {
   const json = JSON.stringify(data, null, 2);
   if (file) {
     writeFileSync(file, json);
-    console.log(`${note} -> ${file}`);
+    if (note) console.log(`${note} -> ${file}`);
   } else {
     console.log(json);
   }
@@ -426,7 +426,8 @@ function generalCv(): { rel: string; text: string; keywords: string[] } | null {
   return { rel: relative(ROOT, file).replaceAll('\\', '/'), text: readFileSync(file, 'utf8'), keywords: readConfig().keywords ?? [] };
 }
 
-function show(refs: string[], out = opts.out): void {
+/** `quiet`, for `prepare`: a line only for a posting with a flag or an address to apply at. */
+function show(refs: string[], out = opts.out, quiet = false): void {
   if (refs.length > 1 && !out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-{id}.json');
   const cv = opts.fit ? generalCv() : null;
   for (const ref of refs) {
@@ -451,7 +452,7 @@ function show(refs: string[], out = opts.out): void {
           ? `; general CV has ${cvFit.found.length}/${n} posting terms${cvFit.missing.length ? `, missing: ${cvFit.missing.join(', ')}` : ''}`
           : '; general CV: the posting names none of the keywords';
     }
-    emit({ ...job, ...(email ? { hiringEmail: email } : {}), evaluation: evaluation ?? null, ...(opts.fit ? { cvFit } : {}) }, refs.length > 1 ? `${job.id} ${note}` : note, out?.replaceAll('{id}', fileId(String(job.id))));
+    emit({ ...job, ...(email ? { hiringEmail: email } : {}), evaluation: evaluation ?? null, ...(opts.fit ? { cvFit } : {}) }, quiet && !job.flags && !email ? '' : refs.length > 1 ? `${job.id} ${note}` : note, out?.replaceAll('{id}', fileId(String(job.id))));
   }
 }
 
@@ -989,7 +990,7 @@ function useGeneral(ids: string[], quiet = false): void {
     if (existsSync(answers)) copyFileSync(answers, join(folder, 'answers.md'));
     // Its checks are for the tailored CV just replaced, and `cvKind` would still call the folder tailored.
     if (opts.force) rmSync(join(folder, 'notes.md'), { force: true });
-    console.log(`${id}: general CV -> ${relative(ROOT, target).replaceAll('\\', '/')}`);
+    if (!quiet) console.log(`${id}: general CV -> ${relative(ROOT, target).replaceAll('\\', '/')}`);
   }
 }
 
@@ -1014,7 +1015,7 @@ async function prepare(refs: string[]): Promise<void> {
   mkdirSync(join(ROOT, 'data', 'tmp'), { recursive: true });
   for (const id of answered) writeFileSync(checked(id), '');
   const open = ids.filter((id) => read(id)?.status !== 'closed');
-  if (open.length) show(open, 'data/tmp/apply-{id}.json');
+  if (open.length) show(open, 'data/tmp/apply-{id}.json', true);
   // A form may have changed since yesterday; the company address found for a kariyer.net posting (a file without a form's URL) has not.
   const savedForm = (id: string) => {
     const file = formFile(id);

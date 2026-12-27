@@ -109,6 +109,14 @@ test('freehire reads another page while meta.total goes past this one, also afte
   assert.equal(morePages(99, 0), false);
 });
 
+test('freehire leaves out boards whose postings need a language the owner does not speak, or a sign-up', async () => {
+  const data = ['djinni', 'dou', 'devglobaljobs', 'justjoin', undefined].map((source, i) => ({ public_slug: `job-${i}`, title: 'Backend Engineer', company: 'Acme', source }));
+  globalThis.fetch = (async () => Response.json({ data })) as typeof fetch;
+  const ids = async (languages: string[]) => (await fetchFreehire({ freehireSearches: ['a'], languages } as Config)).map((j) => j.externalId);
+  assert.deepEqual(await ids(['english']), ['job-3', 'job-4']);
+  assert.deepEqual(await ids(['english', 'ukrainian']), ['job-0', 'job-1', 'job-3', 'job-4']);
+});
+
 test('freehire and Himalayas keep the postings read before a request failed, and fail when there are none', async () => {
   let n = 0;
   const answer = (failAt: number, body: () => unknown) => {

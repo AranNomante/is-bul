@@ -421,6 +421,11 @@ test('prepare keeps a form saved for a pasted link, reads an old one again and l
     const first = run('kariyer:72');
     assert.match(first, /REQUEST/);
     assert.match(first, /CV-TAILOR PROMPT/);
+    // A posting with nothing to say about it gets no line of its own; a flag or an address to apply at does.
+    assert.doesNotMatch(first, /Acme - Engineer|general CV ->/);
+    d.prepare("UPDATE jobs SET description = 'Send your CV to jobs@acme.example' WHERE id = 'kariyer:72'").run();
+    assert.match(run('kariyer:72'), /^Acme - Engineer; HIRING ADDRESS: jobs@acme\.example/m);
+    d.prepare("UPDATE jobs SET description = 'Build APIs.' WHERE id = 'kariyer:72'").run();
     // Ready answers written after the first run, and the agent's email.
     writeFileSync(join(dir, 'out', 'general', 'answers.md'), 'ANSWERS');
     writeFileSync(join(dir, 'out', 'kariyer_72', 'email.md'), 'To: ik@acme.example');
