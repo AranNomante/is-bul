@@ -173,6 +173,9 @@ const ABROAD = String.raw`(?:the )?(?:eu|e\.u\.|european union|eea|uk|u\.k\.|uni
 const FOREIGN_PERMIT = new RegExp(words(
   String.raw`(?:authori[sz]ed|eligible|permitted|entitled|right|authori[sz]ation|permit|eligibility) to work in ${ABROAD}|${ABROAD} (?:work (?:permit|authori[sz]ation|visa)|citizen(?:ship)?|residency|residence|passport)|(?:must|should|need to|required to|are you) (?:be |currently )*(?:based|located|resid(?:e|ing)|living|live) in ${ABROAD}(?! ?(?:time|or (?:europe|emea|turkey)))`,
 ), 'gu');
+// "Based in Poland, Romania or Turkey": the same sentence lists Turkey too. "We cannot hire in Turkey" and "our Turkey team" are no
+// list items, and the full stop of "U.K." ends no sentence.
+const OR_TURKEY = /^(?:(?!(?<!\.[a-z])[.;?!] ).)*(?:[,\/&]|(?<!\p{L})(?:or|and)(?: (?:anywhere )?(?:in|from))?)\s*(?:turkey|türkiye|turkiye)(?![\p{L}-])/u;
 const NEGATED = /(?:\b(?:no|not|without)|n['’]t)\b[^.;?!]{0,25}$/;
 
 /** Whether a posting or a form question asks for the right to work, residence or citizenship in a country other than Turkey. */
@@ -181,9 +184,10 @@ export function needsForeignPermit(text: string): boolean {
   const t = norm(text).replace(/\s*\n\s*/g, '. ').replace(/\s+/g, ' ');
   let waived = -1;
   for (const m of t.matchAll(FOREIGN_PERMIT)) {
+    const end = m.index + m[0].length;
     // A "no" holds for the rest of its sentence: "no US work permit or EU citizenship needed".
-    if (!NEGATED.test(t.slice(0, m.index)) && (waived < 0 || /[.;?!] /.test(t.slice(waived, m.index)))) return true;
-    waived = m.index + m[0].length;
+    if (NEGATED.test(t.slice(0, m.index)) || (waived >= 0 && !/[.;?!] /.test(t.slice(waived, m.index)))) waived = end;
+    else if (!OR_TURKEY.test(t.slice(end))) return true;
   }
   return false;
 }

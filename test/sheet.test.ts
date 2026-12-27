@@ -63,6 +63,13 @@ test('applySheet reads the Turkish heading, shows email.txt, and says when there
   });
 });
 
+test('applySheet does not offer the PDF of a cover letter that was deleted', () => {
+  const files = { 'cv.md': '# Ada', 'Ada-Lovelace-CV.pdf': '%PDF', 'Ada-Lovelace-Cover-Letter.pdf': '%PDF' };
+  withFolder('ashby_acme_1', files, (folder) => {
+    assert.ok(applySheet(folder, 'out/x', job).includes('Upload: [Ada-Lovelace-CV.pdf](out/x/Ada-Lovelace-CV.pdf)'));
+  });
+});
+
 test('sheetFiles writes the sheet with links relative to the folder and keeps a few lines for the session', () => {
   const files = {
     'cv.md': '# Ada',

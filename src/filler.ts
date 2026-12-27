@@ -59,10 +59,12 @@ export function writeFiller(dir: string, prepared: { job: SheetJob; folder: stri
     };
     const cv = attach('cv');
     if (!cv) continue;
+    // The PDF of a letter that was deleted since is not sent.
+    const letter = existsSync(join(folder, 'cover-letter.md')) ? attach('cover-letter') : undefined;
     const form = join(folder, 'form.md');
     const { url, answers } = existsSync(form) ? formAnswers(readFileSync(form, 'utf8'), fillerContact(contact, homeCity)) : { url: undefined, answers: [] };
     const urls = [embedded(url ?? formPage(job.apply_url || job.url)), job.apply_url, job.url].filter((u): u is string => !!u && /^https?:/.test(u));
-    if (urls.length) postings.push({ id: job.id, name: `${job.company} - ${job.title}`, urls, answers, files: { cv, letter: attach('cover-letter') } });
+    if (urls.length) postings.push({ id: job.id, name: `${job.company} - ${job.title}`, urls, answers, files: { cv, letter } });
   }
   writeFileSync(join(dir, 'data.json'), JSON.stringify({ contact: fillerContact(contact, homeCity), postings }, null, 1));
   // Last, and only what is no longer held: another session may be copying the same PDFs.

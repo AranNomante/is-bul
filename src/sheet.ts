@@ -46,7 +46,7 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
   lines.push(`Folder: [${rel}/](${rel}/)`);
   const CV = /(^|-)cv\.pdf$/i;
   const LETTER = /cover-letter\.pdf$/i;
-  const pdfs = files.filter((f) => f.endsWith('.pdf') && !(CV.test(f) && outdated(folder, 'cv.md', f)) && !(LETTER.test(f) && outdated(folder, 'cover-letter.md', f)));
+  const pdfs = files.filter((f) => f.endsWith('.pdf') && !(CV.test(f) && outdated(folder, 'cv.md', f)) && !(LETTER.test(f) && (!has('cover-letter.md') || outdated(folder, 'cover-letter.md', f))));
   const oldEmail = outdated(folder, 'email.md', 'email.txt');
   const groups: [string, string[]][] = [
     ['Upload', pdfs],

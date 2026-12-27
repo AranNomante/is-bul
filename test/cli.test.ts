@@ -147,3 +147,56 @@ test('stats counts why strong postings were skipped, by the reason before the co
   cli(['status', 'greenhouse:acme:33', 'skipped']);
   assert.deepEqual(JSON.parse(cli(['stats']).out).skipReasons, { pay: 2, 'not recorded': 1 });
 });
+
+test('status keeps the date a posting was first marked applied', () => {
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  insertInto(d, 41);
+  const applied = () => d.prepare("SELECT status, applied_at FROM jobs WHERE id = 'greenhouse:acme:41'").get() as { status: string; applied_at: string | null };
+  cli(['status', 'greenhouse:acme:41', 'saved']);
+  assert.equal(applied().applied_at, null);
+  cli(['status', 'greenhouse:acme:41', 'applied']);
+  assert.ok(Date.now() - Date.parse(applied().applied_at ?? '') < 60_000);
+  d.exec("UPDATE jobs SET applied_at = '2026-11-01T08:00:00.000Z' WHERE id = 'greenhouse:acme:41'");
+  for (const status of ['interview', 'applied']) {
+    cli(['status', 'greenhouse:acme:41', status]);
+    assert.deepEqual({ ...applied() }, { status, applied_at: '2026-11-01T08:00:00.000Z' });
+  }
+  d.close();
+});
+
+test("alive closes a posting only when its employer's page is gone, and never an application", () => {
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  const add = d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, apply_url, description, dedupe_key, lane_hint, relevance, status, first_seen, last_seen)
+    VALUES (?1, 'freehire', 'Acme', 'Engineer', 'Remote', 'https://freehire.me/jobs/' || ?1, ?2, '', ?1, 'core', 0, ?3, '', '')`);
+  add.run('freehire:gone', 'https://careers.acme.test/gone', 'evaluated');
+  add.run('freehire:there', 'https://careers.acme.test/there', 'evaluated');
+  add.run('freehire:sent', 'https://careers.acme.test/gone', 'applied');
+  // A Lever board hosted in the EU answers 404 here for an open job.
+  add.run('freehire:lever', 'https://jobs.lever.co/acme/1', 'evaluated');
+  const stub = join(dir, 'employer.mjs');
+  writeFileSync(stub, "globalThis.fetch = async (url) => new Response('{}', { status: /careers.*gone$|jobs\\.lever/.test(url) ? 404 : 200 });");
+  const { out } = cli(['alive', 'freehire:gone', 'freehire:there', 'freehire:sent', 'freehire:lever'], ['--import', pathToFileURL(stub).href]);
+  const status = d.prepare("SELECT id, status FROM jobs WHERE source = 'freehire' ORDER BY id").all().map((r) => `${r.id} ${r.status}`);
+  d.exec("DELETE FROM jobs WHERE source = 'freehire'");
+  d.close();
+  assert.match(out, /freehire:gone: closed: HTTP 404 from the employer's page; freehire:gone -> closed/);
+  assert.deepEqual(status, ['freehire:gone closed', 'freehire:lever evaluated', 'freehire:sent applied', 'freehire:there evaluated']);
+});
+
+test('fetch deletes files in data/tmp older than 30 days, and no newer one or folder', () => {
+  const tmp = join(dir, 'data', 'tmp');
+  for (const [name, days] of [['old.json', 31], ['recent.json', 29]] as const) {
+    writeFileSync(join(tmp, name), '[]');
+    const at = Date.now() / 1000 - days * 86_400;
+    utimesSync(join(tmp, name), at, at);
+  }
+  mkdirSync(join(tmp, 'mine'));
+  writeFileSync(join(tmp, 'mine', 'cv.md'), '# Ada');
+  utimesSync(join(tmp, 'mine'), 100, 100);
+  const stub = join(dir, 'empty.mjs');
+  writeFileSync(stub, `globalThis.fetch = async () => new Response('{"jobs":[]}');`);
+  assert.equal(cli(['fetch', '--only', 'remotive'], ['--import', pathToFileURL(stub).href]).status, 0);
+  assert.equal(existsSync(join(tmp, 'old.json')), false);
+  assert.equal(existsSync(join(tmp, 'recent.json')), true);
+  assert.equal(existsSync(join(tmp, 'mine', 'cv.md')), true);
+});
