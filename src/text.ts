@@ -115,10 +115,13 @@ export const closedByAlive = (notes: string): boolean =>
 /** One company under the names its boards give it: "Acme Inc." and "Acme - Hiring Worldwide" are both "acme". */
 const companyKey = (company: string): string => slug((company.trim().split(/\s+[-–—|(]/)[0] as string).replace(COMPANY_SUFFIX, ''));
 
+/** Keys of employers that hide their name, or whose name was not found: two of them are not one company, nor their postings with one title one posting. */
+export const UNNAMED = /^(?:|unknown|gizli(?:-firma|-sirket)?|confidential(?:-company)?)(?::|$)/;
+
 /** Whether two names are one company's, also when one is the longer form of the other: "Acme" and "Acme Labs". */
 export function sameCompany(a: string, b: string): boolean {
   const [short, long] = [companyKey(a), companyKey(b)].sort((x, y) => x.length - y.length) as [string, string];
-  return short !== '' && (short === long || (short.length >= 3 && long.startsWith(`${short}-`)));
+  return !UNNAMED.test(short) && (short === long || (short.length >= 3 && long.startsWith(`${short}-`)));
 }
 
 /** The same company and title from two sources count as one posting. */

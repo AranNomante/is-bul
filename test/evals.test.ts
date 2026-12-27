@@ -50,6 +50,14 @@ test('saveEvaluations stores a triage, and a check keeps the triage it replaces'
   });
 });
 
+test('saveEvaluations rejects an evaluation for a posting outside its batch', () => {
+  withDb((db) => {
+    const r = saveEvaluations(db, [evaluation(90, 'apply')], false, TS, new Set(['hn:2']));
+    assert.deepEqual(r, { saved: 0, ids: [], errors: ['#0 hn:1: not in its batch'] });
+    assert.equal(saveEvaluations(db, [evaluation(90, 'apply')], false, TS, new Set(['hn:1'])).saved, 1);
+  });
+});
+
 test('saveEvaluations never lets a triage replace a check, and rejects bad entries but saves the rest', () => {
   withDb((db) => {
     saveEvaluations(db, [evaluation(58, 'maybe')], true, TS);

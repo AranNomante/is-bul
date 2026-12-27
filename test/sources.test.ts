@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
+import { keepLocation } from '../src/filter.ts';
 import { fetchAshby } from '../src/sources/ashby.ts';
 import { fetchGreenhouse } from '../src/sources/greenhouse.ts';
 import { fetchHimalayas } from '../src/sources/himalayas.ts';
@@ -38,13 +39,20 @@ test('fetchLever reads the work model, and "unspecified" as unknown', async () =
     { ...job, id: 'c', workplaceType: 'hybrid' },
   ]);
   const jobs = await fetchLever(company('lever'));
-  const place = 'Izmir / Berlin / TR';
+  const place = 'Izmir / Berlin / Türkiye';
   assert.deepEqual(facts(jobs), [
     ['acme:a', 'Acme', 'Engineer', place, null, '1-2 EUR month', DAY],
     ['acme:b', 'Acme', 'Engineer', place, true, null, DAY],
     ['acme:c', 'Acme', 'Engineer', place, false, null, DAY],
   ]);
   assert.equal(jobs[0]?.description, 'Build APIs.\n\nYou have\n- Go');
+});
+
+test('fetchLever names the country, so the pre-filter knows a remote posting limited to one abroad', async () => {
+  const codes = ['DE', 'ES', 'IN', 'SE', 'IT', 'AE', 'GB', 'US', 'FR', 'SG', 'TR'];
+  answer([...codes, 'Remote'].map((country) => ({ id: country, text: 'Engineer', hostedUrl: 'https://acme.test/1', categories: { location: 'Remote' }, workplaceType: 'remote', country })));
+  const kept = (await fetchLever(company('lever'))).filter((j) => keepLocation(j.location, j.remote));
+  assert.deepEqual(kept.map((j) => j.externalId), ['acme:TR', 'acme:Remote']);
 });
 
 test('fetchAshby leaves out unlisted postings and takes isRemote before the work model', async () => {

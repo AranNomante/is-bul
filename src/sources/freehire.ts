@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { widenLocation } from '../filter.ts';
-import { badRequest, getJson } from '../http.ts';
+import { badRequest, getJson, mapLimit } from '../http.ts';
 import { htmlToText, toIso } from '../text.ts';
 import type { Config, RawJob } from '../types.ts';
 
@@ -172,11 +172,7 @@ export async function fetchFreehire(config: Config): Promise<RawJob[]> {
       }
     }
   };
-  const waiting = [...SCOPES];
-  const worker = async (): Promise<void> => {
-    for (let scope = waiting.shift(); scope; scope = waiting.shift()) await search(scope);
-  };
-  await Promise.all(Array.from({ length: WORKERS }, worker));
+  await mapLimit(SCOPES, WORKERS, search);
   if (failed && !jobs.size) throw failed;
   return [...jobs.values()];
 }

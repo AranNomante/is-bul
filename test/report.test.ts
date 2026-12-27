@@ -157,4 +157,9 @@ test('reportData reads the applications with their events, age and CV', () => {
   assert.equal(r.answered, 1);
   assert.deepEqual(r.groups.find((g) => g.name === 'Posting age when sent')?.rows.map((x) => x.name), ['0-3 days', 'unknown']);
   assert.deepEqual(r.groups.find((g) => g.name === 'CV')?.rows.map((x) => [x.name, x.rejected]), [['general', 1], ['tailored', 0]]);
+  // A status set by hand, with no event recorded, is an answer too.
+  job.run('d', 'd', 'rejected', null, null);
+  job.run('e', 'e', 'interview', null, null);
+  job.run('f', 'f', 'offer', null, null);
+  assert.deepEqual(reportData(db).replies.groups.find((g) => g.name === 'Source')?.rows, [{ name: 'hn', sent: 5, positive: 2, rejected: 2 }]);
 });

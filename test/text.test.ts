@@ -29,6 +29,8 @@ test('sameCompany knows a company by the names boards give it', () => {
     assert.ok(sameCompany(name, 'Acme'), name);
   }
   for (const [a, b] of [['Acme', 'Acmeon'], ['Acme Labs', 'Acme Data'], ['Go', 'Go Beta'], ['株式会社', '有限会社']] as const) assert.ok(!sameCompany(a, b), `${a}, ${b}`);
+  // Employers that hide their name are not one company.
+  for (const name of ['Gizli Firma', 'Unknown', 'Confidential']) assert.ok(!sameCompany(name, name), name);
 });
 
 test('dedupeKey does not depend on the city, so one role in many cities has one key', () => {

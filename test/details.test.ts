@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import timers from 'node:timers/promises';
 import { openDb } from '../src/db.ts';
+import { refusedHosts } from '../src/http.ts';
 import { fetchKariyer } from '../src/sources/kariyer.ts';
 import { fetchLinkedin } from '../src/sources/linkedin.ts';
 import { storeJobs } from '../src/store.ts';
@@ -30,6 +31,7 @@ afterEach(() => {
   mock.restoreAll();
   syncBuiltinESMExports();
   globalThis.fetch = realFetch;
+  refusedHosts.clear();
 });
 
 /** Three cards on the first page: Acme's role, stored already from another source, one of a blocked company, and a new one. */
@@ -132,6 +134,7 @@ test('kariyer.net and LinkedIn leave out a search the site turns down, and stop 
   const searches = ['bad', 'a', 'no', 'c'];
   const run = (statuses: Record<string, number>, names = searches) => {
     asked = [];
+    refusedHosts.clear();
     globalThis.fetch = (async (url: string) => {
       const { searchParams } = new URL(url);
       const q = searchParams.get('kw') ?? searchParams.get('keywords');

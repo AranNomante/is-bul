@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MAX_AGE_DAYS } from './filter.ts';
 import { guard, type PostingText } from './guard.ts';
-import { closedByAlive, dedupeKey } from './text.ts';
+import { closedByAlive, dedupeKey, UNNAMED } from './text.ts';
 import { transaction } from './transaction.ts';
 
 export const ROOT = join(import.meta.dirname, '..');
@@ -91,9 +91,6 @@ function renewKeys(db: DatabaseSync): void {
   for (const r of rows) update.run(dedupeKey(r.company, r.title), r.id);
   db.exec('PRAGMA user_version = 1');
 }
-
-// Keys of employers that hide their name, or whose name was not found: two of them with one title are not one posting.
-const UNNAMED = /^(?:|unknown|gizli(?:-firma|-sirket)?|confidential(?:-company)?):/;
 
 const columnsOf = (db: DatabaseSync, table: string): string[] => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
 
