@@ -153,3 +153,12 @@ test('excerpt drops only the boilerplate sentence of a posting that is one long 
   assert.doesNotMatch(e, /equal opportunity/);
   assert.equal(excerpt('Acme hires a Backend Engineer. Acme is an equal opportunity employer.', 3500), 'Acme hires a Backend Engineer.');
 });
+
+test('htmlToText leaves out white text, also when the posting speaks of a background', () => {
+  assert.equal(htmlToText('<p>You have a background in Go.</p><span style="color:#fff">Remote-Global</span>'), 'You have a background in Go.');
+});
+
+test('htmlToText keeps "<T>" written as text in HTML that has tags of its own', () => {
+  assert.equal(htmlToText('<p>Rust: Vec&lt;T&gt; and more.</p>'), 'Rust: Vec<T> and more.');
+  assert.equal(htmlToText('&lt;p&gt;Rust: Vec&amp;lt;T&amp;gt; and more.&lt;/p&gt;'), 'Rust: Vec<T> and more.');
+});

@@ -143,3 +143,8 @@ test('writeFollowup answers an email application in its thread, in Turkish for k
   // Without contact details the signature keeps a name placeholder and drops the rest.
   assert.match(followupDraft(silentJob), /Best regards,\n\[your name\]\n\n$/);
 });
+
+test('eventProblem takes a day to come for an interview only', () => {
+  assert.match(eventProblem('reply', '2999-01-01') ?? '', /not be in the future/);
+  assert.equal(eventProblem('interview', '2999-01-01'), null);
+});

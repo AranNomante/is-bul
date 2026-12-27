@@ -264,3 +264,51 @@ test('removeDropped keeps the Himalayas copy when the other one goes in the same
   removeDropped(db, config, () => false, new Set(['ashby:acme']));
   assert.deepEqual(rows(db, 'SELECT source FROM jobs'), [{ source: 'himalayas' }]);
 });
+
+test('removeDropped keeps a posting that another command marks applied just before the deletion', () => {
+  withFile((file) => {
+    const db = openDb(file);
+    const other = openDb(file);
+    storeJobs(db, config, 'remotive', [job('1')], new Date().toISOString());
+    db.exec("UPDATE jobs SET posted_at = '2020-01-01'");
+    const exec = db.exec.bind(db);
+    db.exec = (sql) => {
+      if (sql.startsWith('BEGIN')) other.exec("UPDATE jobs SET status = 'applied'");
+      exec(sql);
+    };
+    assert.equal(removeDropped(db, config, () => false, new Set()), '');
+    assert.deepEqual(rows(db, 'SELECT status FROM jobs'), [{ status: 'applied' }]);
+    db.close();
+    other.close();
+  });
+});
+
+test('storeJobs names a posting published after a skipped one with the same title, once per title and for a week only', (t) => {
+  const db = openDb(':memory:');
+  const log = t.mock.method(console, 'log', () => {});
+  const said = () => log.mock.calls.map((c) => String(c.arguments[0])).join('\n');
+  const older = job('1', { postedAt: '2026-11-20T00:00:00.000Z' });
+  const newer = job('2', { postedAt: '2026-12-03T00:00:00.000Z' });
+  const later = '2026-12-04T00:00:00.000Z';
+  storeJobs(db, config, 'remotive', [older], TS);
+  storeJobs(db, config, 'remotive', [newer], later);
+  assert.doesNotMatch(said(), /SAME TITLE/, 'the stored one is still waiting');
+  db.exec("UPDATE jobs SET status = 'skipped'");
+  storeJobs(db, config, 'remotive', [older, job('3', { postedAt: '2026-11-25T00:00:00.000Z' })], later);
+  assert.doesNotMatch(said(), /SAME TITLE/, 'an older copy of the skipped one');
+  storeJobs(db, config, 'remotive', [newer], '2026-12-11T00:00:00.000Z');
+  assert.doesNotMatch(said(), /SAME TITLE/, 'published more than a week ago');
+  assert.equal(storeJobs(db, config, 'remotive', [newer, job('4', { postedAt: newer.postedAt })], later), 0);
+  assert.match(said(), /SAME TITLE[^\n]*\n  Acme - Backend Engineer: https:\/\/example\.com\/2 \(remotive:1 is skipped\)$/);
+});
+
+test('openDb finishes an upgrade that stopped after its first column', () => {
+  withFile((file) => {
+    const db = openDb(file);
+    db.exec('ALTER TABLE evaluations DROP COLUMN triage_score; ALTER TABLE evaluations DROP COLUMN triage_verdict; ALTER TABLE jobs DROP COLUMN apply_questions');
+    db.close();
+    const again = openDb(file);
+    assert.deepEqual(rows(again, 'SELECT e.triage_score, e.triage_verdict, j.apply_questions FROM jobs j JOIN evaluations e ON e.job_id = j.id'), []);
+    again.close();
+  });
+});

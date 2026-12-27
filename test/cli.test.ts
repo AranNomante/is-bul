@@ -200,3 +200,22 @@ test('fetch deletes files in data/tmp older than 30 days, and no newer one or fo
   assert.equal(existsSync(join(tmp, 'recent.json')), true);
   assert.equal(existsSync(join(tmp, 'mine', 'cv.md')), true);
 });
+
+test('use-general --force deletes the notes of the tailored CV it replaces, and without --force keeps both', () => {
+  const folder = join(dir, 'out', 'greenhouse_acme_1');
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(join(dir, 'out', 'general'), { recursive: true });
+  writeFileSync(join(dir, 'out', 'general', 'cv.md'), '# General');
+  writeFileSync(join(folder, 'notes.md'), 'Written before any CV');
+  cli(['use-general', 'greenhouse:acme:1']);
+  assert.equal(readFileSync(join(folder, 'cv.md'), 'utf8'), '# General');
+  assert.equal(existsSync(join(folder, 'notes.md')), true, 'no CV was there to replace');
+  writeFileSync(join(folder, 'cv.md'), '# Tailored');
+  cli(['use-general', 'greenhouse:acme:1']);
+  assert.equal(readFileSync(join(folder, 'cv.md'), 'utf8'), '# Tailored');
+  assert.equal(existsSync(join(folder, 'notes.md')), true);
+  cli(['use-general', 'greenhouse:acme:1', '--force']);
+  assert.equal(readFileSync(join(folder, 'cv.md'), 'utf8'), '# General');
+  assert.equal(existsSync(join(folder, 'notes.md')), false);
+});

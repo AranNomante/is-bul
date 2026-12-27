@@ -8,7 +8,9 @@ export { decodeEntities };
  * is where a line addressed to an AI would hide.
  */
 export function htmlToText(html: string): string {
-  return htmlText(stripHidden(escapeTail(/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html)));
+  // With tags of its own, "&lt;T&gt;" is text the reader sees, not escaped HTML.
+  const escaped = !/<\/?[a-z]/i.test(html) && /&lt;\/?[a-z]/i.test(html);
+  return htmlText(stripHidden(escapeTail(escaped ? decodeEntities(html) : html)));
 }
 
 // UTF-8 bytes that were decoded as Latin-1 upstream, e.g. "â\u0080\u0099" for "’".
@@ -25,14 +27,14 @@ export function fixMojibake(s: string): string {
   });
 }
 
-/** Lowercase that keeps Turkish dotted capitals matchable ("İ" becomes "i"). */
-export const norm = (s: string): string => s.toLowerCase().replace(/̇/g, '');
+/** Lowercase that keeps Turkish capitals matchable: "İ", "I" and "ı" all become "i", so "YAZILIM" is "Yazılım". `words` folds its terms the same way. */
+export const norm = (s: string): string => s.toLowerCase().replace(/̇/g, '').replace(/ı/g, 'i');
 
 export const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Matches any of the alternatives as whole words; Unicode-aware, so "çevirmen" works. */
+/** Matches any of the alternatives as whole words in text that went through `norm`; Unicode-aware, so "çevirmen" works. */
 export const words = (alternatives: string): RegExp =>
-  new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})(?![\\p{L}\\p{N}])`, 'u');
+  new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives.replace(/ı/g, 'i')})(?![\\p{L}\\p{N}])`, 'u');
 
 // Lines that never decide a score: equal-opportunity, privacy and accommodation notices, ATS tracking tags.
 const BOILERPLATE =

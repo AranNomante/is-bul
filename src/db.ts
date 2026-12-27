@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { MAX_AGE_DAYS } from './filter.ts';
 import { guard, type PostingText } from './guard.ts';
 import { dedupeKey } from './text.ts';
+import { transaction } from './transaction.ts';
 
 export const ROOT = join(import.meta.dirname, '..');
 
@@ -70,9 +71,14 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
     );
   `);
   addFlags(db);
-  addAppliedAt(db);
-  addApplyUrl(db);
-  addEvalKind(db);
+  // When `status <id> applied` first ran; `outcome --silent` counts from it, or from the evaluation date where it is empty.
+  addColumns(db, 'jobs', { applied_at: 'TEXT' });
+  // The posting on its employer's own board when `url` is another site's page for it, and how many questions its form requires
+  // beyond the usual fields, both when known; the next fetch that sees a posting again fills them in.
+  addColumns(db, 'jobs', { apply_url: 'TEXT', apply_questions: 'INTEGER' });
+  // `kind` is `triage` or `check` (`save-evals --check`), empty when unknown. When a check replaces a triage, the other two keep the
+  // triage's, so `stats` can compare them.
+  addColumns(db, 'evaluations', { kind: 'TEXT', triage_score: 'INTEGER', triage_verdict: 'TEXT' });
   renewKeys(db);
   return db;
 }
@@ -89,17 +95,12 @@ function renewKeys(db: DatabaseSync): void {
 // Keys of employers that hide their name, or whose name was not found: two of them with one title are not one posting.
 const UNNAMED = /^(?:|unknown|gizli(?:-firma|-sirket)?|confidential(?:-company)?):/;
 
-/**
- * `evaluations.kind` is `triage` or `check` (`save-evals --check`). When a check replaces a triage, `triage_score` and
- * `triage_verdict` keep the triage's, so `stats` can compare the two. A database made before them gets the columns empty, with
- * no row changed: the kind of its rows is unknown.
- */
-function addEvalKind(db: DatabaseSync): void {
-  const columns = db.prepare('PRAGMA table_info(evaluations)').all() as unknown as { name: string }[];
-  if (columns.some((c) => c.name === 'kind')) return;
-  db.exec('ALTER TABLE evaluations ADD COLUMN kind TEXT');
-  db.exec('ALTER TABLE evaluations ADD COLUMN triage_score INTEGER');
-  db.exec('ALTER TABLE evaluations ADD COLUMN triage_verdict TEXT');
+const columnsOf = (db: DatabaseSync, table: string): string[] => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+
+/** Adds the columns a database made before them lacks, each one checked, so an upgrade stopped halfway goes on; they start empty, no row changed. */
+function addColumns(db: DatabaseSync, table: string, columns: Record<string, string>): void {
+  const have = columnsOf(db, table);
+  for (const [name, type] of Object.entries(columns)) if (!have.includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
 }
 
 /**
@@ -119,35 +120,12 @@ export function twinLookup(db: DatabaseSync, now = Date.now()): (key: string, em
 }
 
 /**
- * `jobs.apply_url` is the posting on its employer's own board when `url` is another site's page for it, and `apply_questions`
- * how many questions its form requires beyond the usual fields, both when known. A database made before them gets the columns
- * empty; the next fetch that sees a posting again fills them in.
- */
-function addApplyUrl(db: DatabaseSync): void {
-  const columns = db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
-  if (columns.some((c) => c.name === 'apply_url')) return;
-  db.exec('ALTER TABLE jobs ADD COLUMN apply_url TEXT');
-  db.exec('ALTER TABLE jobs ADD COLUMN apply_questions INTEGER');
-}
-
-/**
- * `jobs.applied_at` is when `status <id> applied` first ran; `outcome --silent` counts from it. A database made before it
- * gets the column empty, with no row changed: its applications fall back to their evaluation date.
- */
-function addAppliedAt(db: DatabaseSync): void {
-  const columns = db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
-  if (!columns.some((c) => c.name === 'applied_at')) db.exec('ALTER TABLE jobs ADD COLUMN applied_at TEXT');
-}
-
-/**
  * `jobs.flags` holds what the integrity check in guard.ts found, joined with "; " ('' when nothing). A database made before
  * it gets the column, and its stored postings get the check once, so none reaches triage unchecked.
  */
 function addFlags(db: DatabaseSync): void {
-  const columns = db.prepare('PRAGMA table_info(jobs)').all() as unknown as { name: string }[];
-  if (columns.some((c) => c.name === 'flags')) return;
-  db.exec('BEGIN');
-  try {
+  if (columnsOf(db, 'jobs').includes('flags')) return;
+  transaction(db, () => {
     db.exec(`ALTER TABLE jobs ADD COLUMN flags TEXT NOT NULL DEFAULT ''`);
     const rows = db.prepare('SELECT id, company, title, location, description, salary FROM jobs').all() as unknown as (PostingText & { id: string })[];
     const update = db.prepare('UPDATE jobs SET company = ?, title = ?, location = ?, description = ?, salary = ?, flags = ? WHERE id = ?');
@@ -155,9 +133,5 @@ function addFlags(db: DatabaseSync): void {
       const { job, flags } = guard(r);
       update.run(job.company, job.title, job.location, job.description, job.salary, flags.join('; '), r.id);
     }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
 }

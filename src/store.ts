@@ -5,22 +5,11 @@ import { guard } from './guard.ts';
 import { localDate } from './outcome.ts';
 import { GONE_NOTE } from './sources/alive.ts';
 import { dedupeKey, mergeLocations } from './text.ts';
+import { transaction } from './transaction.ts';
 import type { Config, RawJob } from './types.ts';
 
 /** Sources whose posting URL is the employer's own page. */
 const EMPLOYER_PAGES = [...OWN_BOARDS, 'websearch'];
-
-function transaction(db: DatabaseSync, fn: () => void): void {
-  // IMMEDIATE: a transaction that reads first and writes later fails at once, without waiting, when another command wrote in between.
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    fn();
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
-}
 
 /**
  * Deletes stored postings the owner has not acted on (status new or evaluated, no `out/<id>/` folder (`hasFolder`), no recorded event) that the
@@ -30,27 +19,6 @@ function transaction(db: DatabaseSync, fn: () => void): void {
  * lane takes its title.
  */
 export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: string) => boolean, read: Set<string>): string {
-  const rows = (
-    db
-      .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, last_seen, lane_hint, relevance FROM jobs
-      WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)
-      ORDER BY source = 'himalayas' -- last: a copy that goes in this run is no duplicate`)
-      .all() as unknown as {
-      id: string;
-      status: string;
-      source: RawJob['source'];
-      company: string;
-      title: string;
-      url: string;
-      description: string;
-      location: string;
-      remote: number | null;
-      posted_at: string | null;
-      last_seen: string;
-      lane_hint: string;
-      relevance: number;
-    }[]
-  ).map((r) => ({ ...r, remote: r.remote === null ? null : r.remote === 1 }));
   const counts: Record<string, number> = {};
   const twinOf = twinLookup(db);
   let moved = 0;
@@ -58,6 +26,28 @@ export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: 
   const delJob = db.prepare('DELETE FROM jobs WHERE id = ?');
   const setLane = db.prepare('UPDATE jobs SET lane_hint = ?, relevance = ? WHERE id = ?');
   transaction(db, () => {
+    // Read inside the transaction: a posting another command marks applied meanwhile must not be deleted.
+    const rows = (
+      db
+        .prepare(`SELECT id, status, source, company, title, url, description, location, remote, posted_at, last_seen, lane_hint, relevance FROM jobs
+        WHERE status IN ('new', 'evaluated') AND id NOT IN (SELECT job_id FROM events)
+        ORDER BY source = 'himalayas' -- last: a copy that goes in this run is no duplicate`)
+        .all() as unknown as {
+        id: string;
+        status: string;
+        source: RawJob['source'];
+        company: string;
+        title: string;
+        url: string;
+        description: string;
+        location: string;
+        remote: number | null;
+        posted_at: string | null;
+        last_seen: string;
+        lane_hint: string;
+        relevance: number;
+      }[]
+    ).map((r) => ({ ...r, remote: r.remote === null ? null : r.remote === 1 }));
     for (const r of rows) {
       const job = { ...r, externalId: r.id, salary: null, postedAt: r.posted_at ?? r.last_seen };
       let reason: SkipReason | 'duplicate' | null;
@@ -87,6 +77,9 @@ export function removeDropped(db: DatabaseSync, config: Config, hasFolder: (id: 
   return `${moved ? ` Moved to another lane: ${moved}.` : ''}${parts.length ? ` Removed from the database: ${parts.join(', ')}.` : ''}`;
 }
 
+/** How long `storeJobs` names such a posting: without a limit every fetch would name it again for as long as it is listed. */
+const NAMED_DAYS = 7;
+
 /** Starts the source's minimum interval: before a fetch, and again once its postings are stored. */
 export function logFetch(db: DatabaseSync, sourceKey: string, ts: string): void {
   db.prepare(`INSERT INTO fetch_log (source_key, last_run) VALUES (?, ?)
@@ -96,11 +89,12 @@ export function logFetch(db: DatabaseSync, sourceKey: string, ts: string): void 
 /**
  * Stores one source's postings: the integrity check, the pre-filter, then a new row, a filled-in description, or a twin
  * row's extra city; a row without an employer link takes one from a later fetch or a twin; a row `alive` closed opens again when its
- * own board lists it. Prints the source's counts and
- * returns how many postings are new.
+ * own board lists it. Prints the source's counts, names the postings of the last NAMED_DAYS left out for a twin the owner skipped or
+ * was rejected for although they were published after it was stored (another job may have the same title), one per title, and returns how
+ * many postings are new.
  */
 export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, jobs: RawJob[], ts: string): number {
-  const stored = db.prepare('SELECT description, status, notes FROM jobs WHERE id = ?');
+  const stored = db.prepare('SELECT description, status, notes, first_seen FROM jobs WHERE id = ?');
   // The same role in another source, or in another city of the same source, is one row that lists the cities.
   const twinOf = twinLookup(db, Date.parse(ts));
   // The row is remote when one of its postings is, and on-site only when all are.
@@ -132,6 +126,7 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
   let filled = 0;
   let reopened = 0;
   const skipped: Partial<Record<SkipReason, number>> = {};
+  const hidden = new Map<string, string>();
   transaction(db, () => {
     for (const raw of jobs) {
       // The integrity check comes first, so the pre-filter and every agent see the cleaned text.
@@ -175,9 +170,12 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
           addCity.run(mergeLocations(twin.location, job.location), job.remote === null ? null : Number(job.remote), twin.id);
         }
         // A web search stored only the result's snippet: the posting's own text takes its place.
-        const { description, status } = stored.get(twin.id) as { description: string; status: string };
+        const { description, status, first_seen } = stored.get(twin.id) as { description: string; status: string; first_seen: string };
         if (twin.id.startsWith('websearch:') && job.source !== 'websearch' && job.description.length > description.length) {
           fill(job, status, twin.id, flags);
+        }
+        if (!flags.length && !hidden.has(key) && ['skipped', 'rejected'].includes(status) && (job.postedAt ?? '') > first_seen && !isStale(job.postedAt, Date.parse(ts), NAMED_DAYS)) {
+          hidden.set(key, `  ${job.company} - ${job.title}: ${page ?? job.url} (${twin.id} is ${status})`);
         }
         duplicates++;
         continue;
@@ -214,5 +212,6 @@ export function storeJobs(db: DatabaseSync, config: Config, sourceKey: string, j
   console.log(
     `${sourceKey}: ${jobs.length} fetched, ${kept} kept, ${fresh} new${filled ? `, ${filled} filled in` : ''}${reopened ? `, ${reopened} opened again` : ''}${duplicates ? `, ${duplicates} duplicates` : ''}${why ? ` (left out: ${why})` : ''}`,
   );
+  if (hidden.size) console.log(`${sourceKey}: SAME TITLE as one you skipped or were rejected for, but published later, so not stored:\n${[...hidden.values()].join('\n')}`);
   return fresh;
 }

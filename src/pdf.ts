@@ -79,7 +79,6 @@ const DATE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:(?:${MONTHS})[\p{L}]*\.?\
 /** The text as an ATS would compare it: ligatures folded, case, quotes, dashes and whitespace levelled. */
 const flat = (s: string): string =>
   norm(s.normalize('NFKC').replace(/­/g, ''))
-    .replace(/ı/g, 'i')
     .replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[‐-―]/g, '-')
     .replace(/\s+/g, ' ').trim();
 
