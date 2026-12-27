@@ -83,13 +83,18 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
   return db;
 }
 
-/** Up to 0.13.0 "C++", "C#" and "C" gave one `dedupe_key`. The stored keys are made again once, so a stored posting still finds its twins. */
+/**
+ * The stored keys are made again once after a change to `dedupeKey`, so a stored posting still finds its twins: 1 told "C++", "C#" and "C"
+ * apart (0.13.1), 2 takes "Acme (owner of Globex)" for "Acme" (0.16.5).
+ */
 function renewKeys(db: DatabaseSync): void {
-  if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version >= 1) return;
-  const rows = db.prepare(`SELECT id, company, title FROM jobs WHERE title LIKE '%c++%' OR title LIKE '%c#%' OR title LIKE '%f#%'`).all() as { id: string; company: string; title: string }[];
+  if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version >= 2) return;
+  const rows = db.prepare(`SELECT id, company, title FROM jobs`).all() as { id: string; company: string; title: string }[];
   const update = db.prepare('UPDATE jobs SET dedupe_key = ? WHERE id = ?');
-  for (const r of rows) update.run(dedupeKey(r.company, r.title), r.id);
-  db.exec('PRAGMA user_version = 1');
+  transaction(db, () => {
+    for (const r of rows) update.run(dedupeKey(r.company, r.title), r.id);
+    db.exec('PRAGMA user_version = 2');
+  });
 }
 
 const columnsOf = (db: DatabaseSync, table: string): string[] => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);

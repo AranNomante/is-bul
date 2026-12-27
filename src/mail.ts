@@ -81,7 +81,8 @@ function linkTarget(href: string): { host: string; mail: boolean } | null {
     return domain ? { host: domain.toLowerCase(), mail: true } : null;
   }
   try {
-    const u = new URL(h);
+    // "//acme.com" opens a site too.
+    const u = new URL(h.replace(/^[\\/]{2}/, 'https://'));
     return u.protocol === 'http:' || u.protocol === 'https:' ? { host: u.hostname.toLowerCase(), mail: false } : null;
   } catch {
     return null;

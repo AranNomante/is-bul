@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepLocation, laneHint, needsOtherLanguage, screen } from '../src/filter.ts';
+import { isBlocked, keepLocation, laneHint, needsForeignPermit, needsOtherLanguage, screen } from '../src/filter.ts';
 import { readFileSync } from 'node:fs';
 import type { Config, RawJob } from '../src/types.ts';
 
@@ -166,4 +166,15 @@ test('screen names why a posting is left out', () => {
 test('a title in Turkish capitals reads like the same title in lowercase', () => {
   for (const [title, lane] of [['YAZILIM UZMANI', 'core'], ['IT UZMANI', 'diploma'], ['ÇAĞRI MERKEZİ', 'easy']]) assert.equal(laneHint(title as string, config), lane, title);
   assert.equal(needsOtherLanguage('FRANSIZCA MÜŞTERİ TEMSİLCİSİ', ['turkish', 'english']), true);
+});
+
+test('isBlocked knows a company by its Turkish legal name and by a board name with underscores', () => {
+  const blocked = (company: string) => isBlocked({ company, url: 'https://jobs.example/1' }, ['Acme']);
+  for (const name of ['Acme Yazılım Anonim Şirketi', 'ACME YAZILIM LİMİTED ŞİRKETİ', 'Acme A.Ş.', 'Acme Bilişim Teknolojileri Ltd. Şti.', 'Acme Ltd.Şti', 'Acme_Managed_Posts']) assert.ok(blocked(name), name);
+  for (const name of ['Acme Yazılım Evi', 'Acme Data A.Ş.', 'Acmeon_Posts']) assert.ok(!blocked(name), name);
+});
+
+test('needsForeignPermit does not count a permit that is not needed', () => {
+  for (const text of ['EU work permit not required.', 'An EU work permit is not needed.', "US work authorization isn't necessary."]) assert.ok(!needsForeignPermit(text), text);
+  for (const text of ['EU work permit is not required. EU citizenship is a must.', 'EU work permit required, visa support not needed.', 'US work authorization is required.']) assert.ok(needsForeignPermit(text), text);
 });

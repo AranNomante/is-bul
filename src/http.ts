@@ -62,7 +62,7 @@ export async function getStatus(url: string, accept: string): Promise<{ status: 
 }
 
 /**
- * `getStatus` for several requests in a row: a host that answered 403, or that still failed after the retries, is asked nothing more,
+ * `getStatus` for several requests in a row: a host that still failed after the retries is asked nothing more (`request` sees to a 403),
  * and its later answers are the same. Else each posting on a host that is down waits for all the retries again.
  */
 export function statusAsker(get = getStatus): typeof getStatus {
@@ -74,7 +74,7 @@ export function statusAsker(get = getStatus): typeof getStatus {
     if (before !== undefined) return { status: before, body: '' };
     try {
       const answer = await get(url, accept);
-      if (answer.status === 403 || RETRY_STATUS(answer.status)) failed.set(host, answer.status);
+      if (RETRY_STATUS(answer.status)) failed.set(host, answer.status);
       return answer;
     } catch (e) {
       failed.set(host, e as Error);

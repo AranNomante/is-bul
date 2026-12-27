@@ -264,7 +264,7 @@ async function fetchAll(): Promise<void> {
       const refused = e instanceof Error && e.cause === 403;
       // A refusal (a bot check, say) must not be pushed: only another failure takes the interval back.
       if (!refused) logFetch(db, t.key, last?.last_run ?? new Date(0).toISOString());
-      console.log(`${t.key}: ERROR ${e instanceof Error ? e.message : e}${refused ? `; refused, not asked again for ${t.minHours} h` : ''}`);
+      console.log(`${t.key}: ERROR ${e instanceof Error ? e.message : e}${refused ? `; refused, not asked again for ${REFUSED_HOURS} h` : ''}`);
     }
     logRefusals();
   });

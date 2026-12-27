@@ -103,7 +103,7 @@ export function slug(s: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-const COMPANY_SUFFIX = /[,.]?\s+(inc|llc|ltd|limited|gmbh|corp|corporation|plc|b\.?v|s\.?a|srl|ab|oy|a\.?ş)\.?$/i;
+const COMPANY_SUFFIX = /[,.]?[\s-]+(inc|llc|ltd|limited|gmbh|corp|corporation|plc|b\.?v|s\.?a|srl|ab|oy|a\.?ş)\.?$/i;
 
 // `slug` drops the signs that tell C, C++ and C# apart.
 const LANGUAGE_SIGNS: [RegExp, string][] = [[/\bc\+\+/gi, 'c plus plus'], [/\b([cf])#/gi, '$1 sharp']];
@@ -112,11 +112,11 @@ const LANGUAGE_SIGNS: [RegExp, string][] = [[/\bc\+\+/gi, 'c plus plus'], [/\b([
 export const closedByAlive = (notes: string): boolean =>
   /^\S+ closed: (?:HTTP (?:404|410) from|no longer on the Ashby board|kariyer\.net says|freehire marks it)/.test(notes.trimEnd().split('\n').at(-1) as string);
 
-/** One company under the names its boards give it: "Acme Inc." and "Acme - Hiring Worldwide" are both "acme". */
+/** One company under the names its boards give it: "Acme Inc.", "Acme (owner of Globex)" and "Acme - Hiring Worldwide" are all "acme". */
 const companyKey = (company: string): string => slug((company.trim().split(/\s+[-–—|(]/)[0] as string).replace(COMPANY_SUFFIX, ''));
 
 /** Keys of employers that hide their name, or whose name was not found: two of them are not one company, nor their postings with one title one posting. */
-export const UNNAMED = /^(?:|unknown|gizli(?:-firma|-sirket)?|confidential(?:-company)?)(?::|$)/;
+export const UNNAMED = /^(?:|unknown|gizli(?:-firma|-sirket)?|confidential(?:-company)?|stealth(?:-startup|-company|-mode)?)(?::|$)/;
 
 /** Whether two names are one company's, also when one is the longer form of the other: "Acme" and "Acme Labs". */
 export function sameCompany(a: string, b: string): boolean {
@@ -126,7 +126,7 @@ export function sameCompany(a: string, b: string): boolean {
 
 /** The same company and title from two sources count as one posting. */
 export const dedupeKey = (company: string, title: string): string =>
-  `${slug(company.trim().replace(COMPANY_SUFFIX, ''))}:${slug(LANGUAGE_SIGNS.reduce((t, [re, name]) => t.replace(re, name), title))}`;
+  `${companyKey(company)}:${slug(LANGUAGE_SIGNS.reduce((t, [re, name]) => t.replace(re, name), title))}`;
 
 /** Adds a city to a stored location list ("; " separated) unless it is there already, ignoring case. */
 export function mergeLocations(stored: string, incoming: string): string {
@@ -146,7 +146,9 @@ export function toIso(s: string | null | undefined): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-const ANY_EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+/** An address in running text, its domain captured: "grace.o'hopper@acme.com", but not the quote before one or the dash after it.
+ * At most 64 characters before the @, as in the standard: without a limit a long run of letters and dots takes minutes. */
+export const EMAIL = /\w[\w.+'-]{0,63}@((?:[\w-]+\.)+[a-z]{2,})/gi;
 // Addresses a posting prints for something else: accommodation requests, privacy, fraud reports, agencies.
 const NOT_HIRING = /accommodat|accessib|adjustment|disabilit|privacy|gdpr|kvkk|data[ .-]?protection|protección|compliance|fraud|scam|phishing|agenc(?:y|ies)|benefits|(?:^|\s)(?:legal|support|security|no-?reply)@/i;
 // What a posting says around the address it takes applications or questions about the role at.
@@ -162,7 +164,7 @@ const NO_CV_AFTER = new RegExp(`^[^.!?\\n]{0,40}(?:[.!?)\\s]+(?:please )?)?${DO_
 
 /** The address the posting itself gives for applications or questions about the role, or null. */
 export function hiringEmail(text: string): string | null {
-  for (const m of text.matchAll(ANY_EMAIL)) {
+  for (const m of text.matchAll(EMAIL)) {
     const before = text.slice(Math.max(0, m.index - 160), m.index);
     // Only the address's own sentence and the one before it: a footer's privacy notice may follow.
     const near = `${before.split(/(?<=[.!?\n])\s+/).slice(-2).join(' ')}${m[0]}`;

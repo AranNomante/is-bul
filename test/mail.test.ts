@@ -131,12 +131,14 @@ test('linkMismatches names a link whose text shows another site than it opens', 
   const html = `<a href="https://login.evil.example.net/acme">careers.acme.com/apply</a>
 <a href="https://acme.com/jobs/1">acme.com/jobs/1</a>
 <a href="https://www.acme.com">Apply here</a>
-<a href="mailto:hr@acme-jobs.net">hr@acme.com</a>`;
+<a href="mailto:hr@acme-jobs.net">hr@acme.com</a>
+<a href="//evil.example.org/login">acme.com</a>`;
   assert.deepEqual(linkMismatches(html), [
     'link text "careers.acme.com/apply" opens login.evil.example.net',
     'link text "hr@acme.com" writes to acme-jobs.net',
+    'link text "acme.com" opens evil.example.org',
   ]);
-  assert.deepEqual(checkMail({ html }).linkHosts, ['acme-jobs.net', 'acme.com', 'example.net']);
+  assert.deepEqual(checkMail({ html }).linkHosts, ['acme-jobs.net', 'acme.com', 'example.net', 'example.org']);
 });
 
 test('readAndDelete returns the files and deletes them, even when one is missing', () => {

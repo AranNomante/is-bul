@@ -170,9 +170,11 @@ export async function fetchKariyer(config: Config, db: DatabaseSync): Promise<Ra
     try {
       Object.assign(job, toRawJob(card, parseKariyerDetail(await getText(job.url))));
     } catch (e) {
-      // Usually the bot check: stop here instead of retrying; the remaining postings keep their card text.
-      console.warn(`kariyer: detail ${job.externalId} failed (${(e as Error).message}); no more details this run`);
-      break;
+      // A posting taken down meanwhile keeps its card text. Anything else is usually the bot check: stop here instead of
+      // retrying; the remaining postings keep theirs.
+      const gone = badRequest(e);
+      console.warn(`kariyer: detail ${job.externalId} failed (${(e as Error).message})${gone ? '' : '; no more details this run'}`);
+      if (!gone) break;
     }
   }
   return jobs;

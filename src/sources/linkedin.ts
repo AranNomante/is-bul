@@ -13,7 +13,7 @@ const BASE = 'https://www.linkedin.com';
  * posting's page with its description. Both answer 429 often; `request` retries with backoff (owner decision
  * 2026-12-11). A run reads at most MAX_SEARCHES searches, each until a page comes back short (at most MAX_PAGES), and
  * at most MAX_DETAILS detail pages, 3 s apart (owner decision 2026-12-15), and stops at the first request that still
- * fails, but for a search the site turns down (400, 404 or 422), which it leaves out. LinkedIn's terms ban automated access: personal use only.
+ * fails, but for a search or a posting the site turns down (400, 404 or 422), which it leaves out. LinkedIn's terms ban automated access: personal use only.
  */
 const MAX_SEARCHES = 12;
 const MAX_PAGES = 10;
@@ -168,7 +168,10 @@ export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<R
     try {
       job.description = parseLinkedinDetail(await getText(`${BASE}/jobs-guest/jobs/api/jobPosting/${job.externalId}`));
     } catch (e) {
-      console.warn(`linkedin: detail ${job.externalId} failed (${(e as Error).message}); no more details this run`);
+      // A posting taken down meanwhile says nothing about the next one.
+      const gone = badRequest(e);
+      console.warn(`linkedin: detail ${job.externalId} failed (${(e as Error).message})${gone ? '' : '; no more details this run'}`);
+      if (gone) continue;
       break;
     }
     pages++;

@@ -138,11 +138,11 @@ test('openDb waits for another command that is writing', () => {
   });
 });
 
-test('openDb makes the keys of stored C++ and C# titles again, once', () => {
+test('openDb makes stored keys again, once', () => {
   withFile((file) => {
     let db = openDb(file);
-    storeJobs(db, config, 'x', [job('1', { title: 'Backend Engineer (C++)' })], TS);
-    db.exec(`UPDATE jobs SET dedupe_key = 'acme:backend-engineer-c'; PRAGMA user_version = 0`);
+    storeJobs(db, config, 'x', [job('1', { title: 'Backend Engineer (C++)', company: 'Acme (owner of Globex)' })], TS);
+    db.exec(`UPDATE jobs SET dedupe_key = 'acme-owner-of-globex:backend-engineer-c'; PRAGMA user_version = 1`);
     db.close();
     db = openDb(file);
     assert.deepEqual(rows(db, 'SELECT dedupe_key FROM jobs'), [{ dedupe_key: 'acme:backend-engineer-c-plus-plus' }]);

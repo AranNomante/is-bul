@@ -67,6 +67,8 @@ test("a freehire posting carries its employer's page and the form's length besid
   assert.equal(job.url, 'https://freehire.me/jobs/x');
   assert.equal(job.applyUrl, 'https://job-boards.greenhouse.io/acme/jobs/1');
   assert.equal(job.applyQuestions, 0);
+  const { title, company } = toRawJob({ public_slug: 'x', title: ' Tools &amp; Data Engineer', company: 'Acme ' });
+  assert.deepEqual([title, company], ['Tools & Data Engineer', 'Acme']);
   assert.equal(toRawJob({ public_slug: 'y', title: 'Data Engineer', company: 'Acme', source: 'linkedin', external_id: '1' }).applyUrl, null);
 });
 

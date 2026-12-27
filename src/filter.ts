@@ -125,17 +125,18 @@ export function isStale(postedAt: string | null, now = Date.now(), maxDays = MAX
   return Number.isFinite(t) && now - t > maxDays * 86_400_000;
 }
 
-// What may follow a blocked name in the company field: legal forms and brand suffixes ("Mercor, Inc.", "Outlier AI", "Turing.com").
-const COMPANY_TAIL = String.raw`(?:[\s,]+(?:inc|llc|ltd|limited|gmbh|corp|corporation|co|ai|hq)\.?|\.(?:ai|com|io))*`;
+// What may follow a blocked name in the company field: legal forms and brand suffixes ("Mercor, Inc.", "Outlier AI", "Turing.com",
+// "Acme Yazılım Anonim Şirketi").
+const COMPANY_TAIL = String.raw`(?:[\s,]+(?:inc|llc|ltd|limited|gmbh|corp|corporation|co|ai|hq)\.?|[\s,]+(?:(?:yazilim|teknoloji|bilişim)\p{L}* )*(?:(?:anonim|limited) şirketi|a\.?ş\.?|ltd\.? ?şti\.?)|\.(?:ai|com|io))*`;
 // The end of the company name: the end of the field, or a separator before more text, as in an HN post's first line
-// ("Tether / Holepunch – Senior Node.js Engineer – Remote"); a plain space is not one ("Prolific Machines").
-const COMPANY_END = String.raw`(?:$|\s*[|/–—(]|\s+-\s)`;
+// ("Acme / Globex – Senior Node.js Engineer – Remote") or a board's name ("Acme_Managed_Posts"); a plain space is not one ("Prolific Machines").
+const COMPANY_END = String.raw`(?:$|\s*[|/–—(_]|\s+-\s)`;
 // Top-level domains of a company's own site; "turing" in turing.ac.uk (a research institute) is not Turing.
 const SITE_TLD = String.raw`(?:com|io|ai|co|net|org|app|dev|tech)`;
 
 /**
  * A company on `blockedCompanies`: the whole company name, give or take a legal form ("Prolific Machines" and
- * "The Alan Turing Institute" are other companies) and up to a separator ("Tether / Holepunch – ..."), or the posting's
+ * "The Alan Turing Institute" are other companies) and up to a separator ("Acme / Globex – ..."), or the posting's
  * URL host: the name as the label before a site TLD (`work.mercor.com` for Mercor) or the whole domain (`lemon.io` for
  * Lemon.io), so "Appen" does not catch happening.com.
  */
@@ -177,6 +178,8 @@ const FOREIGN_PERMIT = new RegExp(words(
 // "Based in Poland, Romania or Turkey": the same sentence lists Turkey too. "We cannot hire in Turkey" and "our Turkey team" are no
 // list items, and the full stop of "U.K." ends no sentence.
 const OR_TURKEY = /^(?:(?!(?<!\.[a-z])[.;?!] ).)*(?:[,\/&]|(?<!\p{L})(?:or|and)(?: (?:anywhere )?(?:in|from))?)\s*(?:turkey|türkiye|turkiye)(?![\p{L}-])/u;
+// "EU work permit not required", "a US visa isn't needed".
+const NOT_NEEDED = /^(?: is| are|:)?(?: not|n['’]t) (?:required|needed|necessary)/;
 const NEGATED = /(?:\b(?:no|not|without)|n['’]t)\b[^.;?!]{0,25}$/;
 
 /** Whether a posting or a form question asks for the right to work, residence or citizenship in a country other than Turkey. */
@@ -188,7 +191,7 @@ export function needsForeignPermit(text: string): boolean {
     const end = m.index + m[0].length;
     // A "no" holds for the rest of its sentence: "no US work permit or EU citizenship needed".
     if (NEGATED.test(t.slice(0, m.index)) || (waived >= 0 && !/[.;?!] /.test(t.slice(waived, m.index)))) waived = end;
-    else if (!OR_TURKEY.test(t.slice(end))) return true;
+    else if (!OR_TURKEY.test(t.slice(end)) && !NOT_NEEDED.test(t.slice(end))) return true;
   }
   return false;
 }

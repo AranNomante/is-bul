@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { widenLocation } from '../filter.ts';
 import { badRequest, getJson, mapLimit } from '../http.ts';
-import { htmlToText, toIso } from '../text.ts';
+import { decodeEntities, htmlToText, toIso } from '../text.ts';
 import type { Config, RawJob } from '../types.ts';
 
 export interface FreehireJob {
@@ -115,8 +115,8 @@ export function toRawJob(j: FreehireJob): RawJob {
   return {
     source: 'freehire',
     externalId: j.public_slug,
-    company: j.company,
-    title: j.title,
+    company: decodeEntities(j.company).trim(),
+    title: decodeEntities(j.title).trim(),
     // freehire tags many remote postings with the employer's country only.
     location: widenLocation(location(j), remote, description),
     remote,

@@ -30,11 +30,26 @@ test('sameCompany knows a company by the names boards give it', () => {
   }
   for (const [a, b] of [['Acme', 'Acmeon'], ['Acme Labs', 'Acme Data'], ['Go', 'Go Beta'], ['株式会社', '有限会社']] as const) assert.ok(!sameCompany(a, b), `${a}, ${b}`);
   // Employers that hide their name are not one company.
-  for (const name of ['Gizli Firma', 'Unknown', 'Confidential']) assert.ok(!sameCompany(name, name), name);
+  for (const name of ['Gizli Firma', 'Unknown', 'Confidential', 'Stealth Startup (Berlin)']) assert.ok(!sameCompany(name, name), name);
 });
 
 test('dedupeKey does not depend on the city, so one role in many cities has one key', () => {
   assert.equal(dedupeKey('Acme', 'Backend Engineer'), dedupeKey('Acme Inc.', 'Backend Engineer'));
+});
+
+test('dedupeKey takes the names boards give one company as one, so nobody applies twice', () => {
+  const key = dedupeKey('Acme', 'Backend Engineer');
+  for (const name of ['Acme (owner of Globex)', 'Acme | Part of Group', 'Acme - Hiring Worldwide', 'Acme GmbH', 'acme-gmbh']) assert.equal(dedupeKey(name, 'Backend Engineer'), key, name);
+  assert.notEqual(dedupeKey('Acme Labs', 'Backend Engineer'), key);
+});
+
+test('hiringEmail gives the whole address and nothing after it', () => {
+  assert.equal(hiringEmail("To apply, write to grace.o'hopper@acme.example."), "grace.o'hopper@acme.example");
+  assert.equal(hiringEmail("Send your CV to 'jobs@acme.example'."), 'jobs@acme.example');
+  assert.equal(hiringEmail('Send your CV to jobs@acme.example- thanks'), 'jobs@acme.example');
+  const start = Date.now();
+  assert.equal(hiringEmail('a.'.repeat(100_000)), null);
+  assert.ok(Date.now() - start < 2_000);
 });
 
 test('dedupeKey keeps different companies and different titles apart', () => {

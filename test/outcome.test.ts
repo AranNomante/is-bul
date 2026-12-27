@@ -25,7 +25,7 @@ test('openDb adds the events table and jobs.applied_at to an older database with
       dedupe_key TEXT NOT NULL, lane_hint TEXT NOT NULL, relevance INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'new',
       notes TEXT NOT NULL DEFAULT '', first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, flags TEXT NOT NULL DEFAULT '')`);
     const insert = old.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint,
-      relevance, status, notes, first_seen, last_seen) VALUES (?, 'hn', 'Acme', 'Backend Engineer', 'Remote', 'https://acme.com', ?, 'k', 'core', 0, ?, ?, 't', 't')`);
+      relevance, status, notes, first_seen, last_seen) VALUES (?, 'hn', 'Acme', 'Backend Engineer', 'Remote', 'https://acme.com', ?, 'acme:backend-engineer', 'core', 0, ?, ?, 't', 't')`);
     insert.run('hn:1', 'Node.js and PostgreSQL.', 'applied', '2026-12-07 applied: no cover letter\n');
     insert.run('hn:2', 'Go and Kafka.', 'evaluated', '');
     const before = old.prepare('SELECT * FROM jobs ORDER BY id').all().map((r) => ({ ...r }));
