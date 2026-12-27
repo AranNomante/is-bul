@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { widenLocation } from '../filter.ts';
 import { badRequest, getJson } from '../http.ts';
 import { htmlToText, toIso } from '../text.ts';
@@ -32,13 +33,19 @@ const MAX_QUERIES = 20;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 const MAX_DAYS = 30;
+// The API takes 2 requests with an `offset` a second (after a burst of 50): two scopes side by side, each this long apart.
+const WORKERS = 2;
+const PAUSE_MS = 1000;
 const SCOPES: Record<string, string>[] = [
   // Employers' own boards, open to Turkey by freehire's reading.
   { source_type: 'ats', countries: 'tr' },
-  // Employers' own boards, remote in Europe or worldwide: most postings that say "Europe", "EMEA" or "Anywhere" carry no Turkey tag.
-  { source_type: 'ats', regions: 'eu,global', work_mode: 'remote' },
+  // Employers' own boards, remote in Europe, worldwide or with no place freehire could read (`none`): most postings that say
+  // "Europe", "EMEA" or "Anywhere" carry no Turkey tag.
+  { source_type: 'ats', regions: 'eu,global,none', work_mode: 'remote' },
   // Other job boards, open to Turkey. WhatJobs only reposts: 39 of 131 good matches by 2026-12-17, and not one application.
-  { source_type_exclude: 'ats', source_exclude: 'whatjobs-tr', countries: 'tr' },
+  { source_type_exclude: 'ats', source_exclude: 'whatjobs-tr', countries: 'tr', q_fields: 'title' },
+  // Other job boards, remote in Europe or worldwide. Both board scopes search titles only, to keep the requests of a run down.
+  { source_type_exclude: 'ats', source_exclude: 'whatjobs', regions: 'eu,global', work_mode: 'remote', q_fields: 'title' },
 ];
 
 // A posting's page on its employer's board, from freehire's `source` and `external_id`: its own link is a redirect robots.txt
@@ -119,9 +126,9 @@ export function toRawJob(j: FreehireJob): RawJob {
   };
 }
 
-/** Whether a search has a page after `page` (0-based): this one was full and `meta.total`, when given, goes past it. */
+/** Whether a search has a page after `page` (0-based): `meta.total` goes past it, or without a total this one was full. A page before the last may be a posting short. */
 export function morePages(got: number, page: number, total?: number): boolean {
-  return got === PAGE_SIZE && (total === undefined || (page + 1) * PAGE_SIZE < total);
+  return total === undefined ? got === PAGE_SIZE : got > 0 && (page + 1) * PAGE_SIZE < total;
 }
 
 // Public API, no key: https://freehire.me (open-source aggregator of ATS platforms and job boards).
@@ -140,9 +147,12 @@ export async function fetchFreehire(config: Config): Promise<RawJob[]> {
           ...scope,
           posted_within_days: String(MAX_DAYS),
           limit: String(PAGE_SIZE),
-          offset: String(page * PAGE_SIZE),
           description_format: 'html',
         });
+        if (page) {
+          await sleep(PAUSE_MS);
+          params.set('offset', String(page * PAGE_SIZE));
+        }
         let res: { data?: FreehireJob[]; meta?: { total?: number } };
         try {
           res = await getJson(`${BASE}/api/v1/agent/jobs/search?${params}`);
@@ -158,8 +168,11 @@ export async function fetchFreehire(config: Config): Promise<RawJob[]> {
       }
     }
   };
-  // Side by side, the scopes of 12 queries send about 220 requests in all, under the 300 a minute keyless use allows.
-  await Promise.all(SCOPES.map(search));
+  const waiting = [...SCOPES];
+  const worker = async (): Promise<void> => {
+    for (let scope = waiting.shift(); scope; scope = waiting.shift()) await search(scope);
+  };
+  await Promise.all(Array.from({ length: WORKERS }, worker));
   if (failed && !jobs.size) throw failed;
   return [...jobs.values()];
 }

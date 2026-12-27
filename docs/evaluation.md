@@ -49,6 +49,7 @@ A file holds an array, or one object. Plain JSON: double quotes, no comments, no
   - 0–19: `not_eligible`, `onsite_abroad` (unless `tercihler.md` accepts relocation there), or clearly the wrong field.
   - One missing critical requirement caps the score at 60, two or more at 40.
   - Main language, only when `tercihler.md` has a `Main languages` line: when the posting's main programming language is not on it, that requirement is at most `partial` and the score at most 55, however well the rest fits and even when the profile lists the language.
+  - Pay that starts only later (after a launch, a funding round or first revenue), equity alone, or unpaid work caps the score at 30, and the summary says so first. A launch or start date long past in a posting still open is named too.
   - In the easy lane, score how easy the job is to get and to do remotely, not the stack match.
 - `verdict`:
   - `apply`: score 70 or more, and remote is `eligible` or the job is on-site in a city `tercihler.md` accepts.

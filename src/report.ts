@@ -152,6 +152,7 @@ export function replies(sent: Sent[]): Replies {
       group('Hires in Turkey', (s) => s.remote),
       group('Score', (s) => scoreBand(s.score)),
       group('Lane', (s) => s.lane),
+      group('Message to a person there', (s) => (s.events.includes('outreach_sent') ? 'sent' : 'none recorded')),
     ],
   };
 }

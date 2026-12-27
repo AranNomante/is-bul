@@ -98,12 +98,15 @@ test('alive reads freehire closed_at', () => {
   assert.equal(judgeAlive(job, 200, '{"data":{"closed_at":null}}').state, 'open');
 });
 
-test('freehire reads another page only after a full one that meta.total goes past', () => {
+test('freehire reads another page while meta.total goes past this one, also after a page that is a posting short', () => {
   assert.equal(morePages(100, 0, 250), true);
   assert.equal(morePages(100, 1, 250), true);
   assert.equal(morePages(50, 2, 250), false);
   assert.equal(morePages(100, 1, 200), false);
   assert.equal(morePages(100, 0), true);
+  assert.equal(morePages(99, 0, 250), true);
+  assert.equal(morePages(0, 1, 250), false);
+  assert.equal(morePages(99, 0), false);
 });
 
 test('freehire and Himalayas keep the postings read before a request failed, and fail when there are none', async () => {
@@ -148,6 +151,24 @@ test('a search freehire or Himalayas turns down is left out, and the ones after 
     assert.deepEqual([...asked], queries);
   }
   await assert.rejects(fetchHimalayas({ himalayasQueries: ['bad'] } as Config), { cause: 400 });
+});
+
+test('freehire also asks for remote postings without a place, and for other boards beyond Turkey, two scopes at a time', async () => {
+  const asked: Record<string, string>[] = [];
+  let running = 0;
+  let most = 0;
+  globalThis.fetch = (async (url: string) => {
+    asked.push(Object.fromEntries(new URL(url).searchParams));
+    most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r, 1));
+    running--;
+    return Response.json({ data: [] });
+  }) as typeof fetch;
+  await fetchFreehire({ freehireSearches: ['a'] } as Config);
+  assert.equal(most, 2);
+  assert.ok(asked.every((p) => !('offset' in p)), 'the API limits requests with an offset more');
+  assert.ok(asked.some((p) => p.source_type === 'ats' && p.regions === 'eu,global,none' && p.work_mode === 'remote'));
+  assert.ok(asked.some((p) => p.source_type_exclude === 'ats' && p.regions === 'eu,global' && p.source_exclude === 'whatjobs'));
 });
 
 test('freehire reports a refusal, whichever search fails after it', async () => {

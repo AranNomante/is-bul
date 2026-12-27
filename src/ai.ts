@@ -42,8 +42,8 @@ export const PLATFORMS: Record<string, Platform> = {
   ollama: { baseUrl: 'http://localhost:11434/v1' },
 };
 
-/** Agents that are only web lookups; a plain model call has no web. */
-const WEB_AGENTS = ['company-contact', 'web-posting-search'];
+/** Agents that need web lookups; a plain model call has no web. */
+const WEB_AGENTS = ['company-contact', 'web-posting-search', 'outreach'];
 
 /** Total output per call, thinking included: enough for 25 evaluations or a whole application, and an end for a model that loops. */
 const MAX_OUTPUT_TOKENS = 32_000;

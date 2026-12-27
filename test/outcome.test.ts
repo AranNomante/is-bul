@@ -46,7 +46,7 @@ test('openDb adds the events table and jobs.applied_at to an older database with
 });
 
 test('eventProblem accepts the six kinds and real YYYY-MM-DD dates only', () => {
-  for (const kind of ['reply', 'rejection', 'interview', 'offer', 'followup_sent', 'other']) assert.equal(eventProblem(kind, TODAY), null, kind);
+  for (const kind of ['reply', 'rejection', 'interview', 'offer', 'followup_sent', 'outreach_sent', 'other']) assert.equal(eventProblem(kind, TODAY), null, kind);
   assert.match(eventProblem('applied', TODAY) ?? '', /^Kind must be one of/);
   assert.match(eventProblem('Reply', TODAY) ?? '', /^Kind must be one of/);
   for (const date of ['2026-02-30', '2026-13-01', '2026-12-9', '09.12.2026', '2026-12-09T10:00', '']) {
@@ -94,6 +94,8 @@ test('silentApplications lists applied postings with no event the given days or 
   assert.deepEqual(ids(14), ['hn:legacy', 'hn:old', 'hn:edge']);
   assert.deepEqual(ids(15), ['hn:legacy', 'hn:old']);
   assert.deepEqual(ids(7), ['hn:legacy', 'hn:old', 'hn:edge', 'hn:recent']);
+  // A message to a person there is not an answer: the application still waits.
+  addEvent(db, 'hn:old', 'outreach_sent', TODAY, '');
   const [legacy, old] = silentApplications(db, 14, TODAY);
   assert.deepEqual(legacy, { id: 'hn:legacy', source: 'hn', company: 'Acme', title: 'Backend Engineer', applied: '2026-11-10', estimated: true, days: 29 });
   assert.equal(old?.estimated, false);

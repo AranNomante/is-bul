@@ -6,7 +6,7 @@ import { transaction } from './transaction.ts';
 import type { Contact } from './types.ts';
 
 /** What `outcome` records about an application. `jobs.status` stays the summary; an event does not replace it. */
-export const EVENT_KINDS = ['reply', 'rejection', 'interview', 'offer', 'followup_sent', 'other'];
+export const EVENT_KINDS = ['reply', 'rejection', 'interview', 'offer', 'followup_sent', 'outreach_sent', 'other'];
 /** The status an event of this kind sets, only when the owner passes --set-status. */
 export const KIND_STATUS: Record<string, string> = { rejection: 'rejected', offer: 'offer', interview: 'interview' };
 /** Days after applying, with no event recorded, before `outcome --silent` lists a posting. */
@@ -67,13 +67,13 @@ export interface Silent {
   days: number;
 }
 
-/** Postings with status applied and no event recorded, `days` or more days after applying (`today` is YYYY-MM-DD), longest first. */
+/** Postings with status applied and no event recorded but a message to a person there, `days` or more days after applying (`today` is YYYY-MM-DD), longest first. */
 export function silentApplications(db: DatabaseSync, days: number, today: string): Silent[] {
   const rows = db
     .prepare(`SELECT j.id, j.source, j.company, j.title, j.applied_at IS NULL AS estimated,
         date(COALESCE(j.applied_at, e.evaluated_at, j.first_seen), 'localtime') AS applied
       FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id
-      WHERE j.status = 'applied' AND NOT EXISTS (SELECT 1 FROM events v WHERE v.job_id = j.id)
+      WHERE j.status = 'applied' AND NOT EXISTS (SELECT 1 FROM events v WHERE v.job_id = j.id AND v.kind != 'outreach_sent')
       ORDER BY applied, j.id`)
     .all() as unknown as (Omit<Silent, 'estimated' | 'days'> & { estimated: number })[];
   return rows

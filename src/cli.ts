@@ -11,9 +11,12 @@ import { checkMail, mailParts, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, localDate, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
 import { extractPdfText, fillContact, findBrowser, findPandoc, findPdftotext, keywordFit, markdownToPdf, parseCheck, pdfPages, sourceCvPath } from './pdf.ts';
 import { openInBrowser, writeFiller } from './filler.ts';
+// @ts-expect-error: plain JavaScript, since the browser loads it as it is.
+import { pageKey } from './filler/match.js';
 import { AGE_DAYS, FRESH_POINTS, type ListRow, listTable, ORDER } from './list.ts';
 import { cvKind, renderDashboard, replyVerdict, reportData, STATUSES } from './report.ts';
-import { applySheet, claimsNoLetter, type SheetJob, sheetFiles } from './sheet.ts';
+import { answerPrompts, type FormRead, nextStep, USUAL_FIELDS } from './prepare.ts';
+import { applySheet, claimsNoLetter, formAnswers, type SheetJob, sheetFiles } from './sheet.ts';
 import { type Alive, aliveRequest, boardJob, judgeAlive } from './sources/alive.ts';
 import { fetchLeverQuestions, fetchRecruiteeQuestions, formHost, formPage, openQuestions, OWNER_LINK_SOURCES, permitQuestion, videoQuestion } from './sources/forms.ts';
 import { fetchGreenhouseQuestions } from './sources/greenhouse.ts';
@@ -65,13 +68,13 @@ const USAGE = `is-bul (run from the repository root)
       often the model agrees with the check, next to the stored triage.
   node src/cli.ts agent <name> "<prompt>" ["<next line of the prompt>"...] [--ai <platform>] [--model <model>]
       One agent of .claude/agents on another AI platform's API, with the prompt the skills give it: the files it reads are
-      sent along, the files the prompt names are written. Not company-contact or web-posting-search, which need the web.
+      sent along, the files the prompt names are written. Not company-contact, web-posting-search or outreach, which need the web.
       For both, --ai openai|google|anthropic|openrouter|ollama, or "ai" in config.json; the API key comes from the environment.
   node src/cli.ts list [--lane L] [--min 0] [--verdict V] [--status S] [--days N] [--limit 30] [--direct] [--alive] [--sort newest|score] [--table|--json]
       Evaluated postings, newest first and best score first among equal ages (--sort score: best score first, then
       freshest, then remote before on-site; without --sort, config.json's application.listSort), with each posting's age in days (since first published, or first seen when
       the source gives no date); --days counts back from the evaluation date. --table prints a numbered Markdown table with
-      each posting's link, new postings (3 days) and those over 21 days old marked; its Form column says what applying takes: how many questions the
+      each posting's link, new postings (3 days) and those over 14 days old marked; its Form column says what applying takes: how many questions the
       form requires beyond name, contact details and CV, "direct" when that is unknown, "email", or "your link" when the owner
       has to find the form behind the source's sign-in. --direct leaves those last ones out and counts them.
       With --table or --json, a company the owner applied to before is marked with how often and when last. --alive first runs alive on the listed
@@ -82,7 +85,7 @@ const USAGE = `is-bul (run from the repository root)
       The first time a posting is marked applied, the date is kept for outcome --silent. With skipped, start the note with the
       reason in a word or two ("pay", "stack: Java"): stats counts them for the postings that scored 70 or more.
   node src/cli.ts outcome <id> <kind> [date] [notes...] [--set-status]
-      Record what came of an application. Kind: reply|rejection|interview|offer|followup_sent|other; date YYYY-MM-DD,
+      Record what came of an application. Kind: reply|rejection|interview|offer|followup_sent|outreach_sent|other; date YYYY-MM-DD,
       default today, in the future for an interview only. The status is kept unless --set-status (rejection, offer and interview only) sets the matching one.
   node src/cli.ts outcome <id>
       A posting's recorded events, oldest first.
@@ -129,6 +132,12 @@ const USAGE = `is-bul (run from the repository root)
       Copies the general CV's cv.md and its ready form answers, answers.md (both from /cv), into each posting's out/<id>/
       folder, for an application without a tailored CV; an existing cv.md is kept unless --force,
       which also deletes the notes.md written for it.
+  node src/cli.ts prepare <id>[=<form url>] [<id>...] [--from out/general] [--tailor] [--flagged]
+      alive, show, form and use-general for the postings the owner picked, in one command, then what is left to do: the ones
+      out of the round (closed; a video or a permit abroad, marked skipped when config.json says so), the forms to read in the
+      browser and where to save each, and the ready prompts for cv-tailor. Run it again once those forms are saved: a form file
+      of the last day is kept. <id>=<form url> names the link the owner pasted. --tailor leaves out the general CV and the
+      prompts; --flagged after the owner has allowed the flagged ones.
   node src/cli.ts cv-text [--out data/tmp/cv.txt]
       The CV PDF named on profile/profile.md's "Source CV:" line, as text (pdftotext -layout), for cv-tailor.
   node src/cli.ts pdf <id|folder> [<id|folder>...] [--sheet]
@@ -191,6 +200,7 @@ const { values: opts, positionals: args } = parseArgs({
     model: { type: 'string' },
     compare: { type: 'boolean' },
     partial: { type: 'boolean' },
+    tailor: { type: 'boolean' },
   },
 });
 for (const [name, allowed] of [['lane', LANES], ['verdict', VERDICTS], ['status', STATUSES]] as const) {
@@ -416,8 +426,8 @@ function generalCv(): { rel: string; text: string; keywords: string[] } | null {
   return { rel: relative(ROOT, file).replaceAll('\\', '/'), text: readFileSync(file, 'utf8'), keywords: readConfig().keywords ?? [] };
 }
 
-function show(refs: string[]): void {
-  if (refs.length > 1 && !opts.out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-{id}.json');
+function show(refs: string[], out = opts.out): void {
+  if (refs.length > 1 && !out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-{id}.json');
   const cv = opts.fit ? generalCv() : null;
   for (const ref of refs) {
     const job = db.prepare('SELECT * FROM jobs WHERE id = ? OR url = ?').get(ref, ref);
@@ -441,7 +451,7 @@ function show(refs: string[]): void {
           ? `; general CV has ${cvFit.found.length}/${n} posting terms${cvFit.missing.length ? `, missing: ${cvFit.missing.join(', ')}` : ''}`
           : '; general CV: the posting names none of the keywords';
     }
-    emit({ ...job, ...(email ? { hiringEmail: email } : {}), evaluation: evaluation ?? null, ...(opts.fit ? { cvFit } : {}) }, refs.length > 1 ? `${job.id} ${note}` : note, opts.out?.replaceAll('{id}', fileId(String(job.id))));
+    emit({ ...job, ...(email ? { hiringEmail: email } : {}), evaluation: evaluation ?? null, ...(opts.fit ? { cvFit } : {}) }, refs.length > 1 ? `${job.id} ${note}` : note, out?.replaceAll('{id}', fileId(String(job.id))));
   }
 }
 
@@ -625,9 +635,9 @@ async function list(): Promise<void> {
   }
 }
 
-function setStatus(ids: string[], status: string): void {
+function setStatus(ids: string[], status: string, why = opts.note): void {
   if (!STATUSES.includes(status)) fail(`Status must be one of ${STATUSES.join('|')}`);
-  const note = opts.note ? `${localDate()} ${status}: ${opts.note}\n` : '';
+  const note = why ? `${localDate()} ${status}: ${why}\n` : '';
   // The first time a posting is marked applied is kept: `outcome --silent` counts from it.
   const update = db.prepare(`UPDATE jobs SET status = ?1, notes = notes || ?2,
       applied_at = CASE WHEN ?1 = 'applied' THEN coalesce(applied_at, ?3) ELSE applied_at END WHERE id = ?4`);
@@ -762,7 +772,9 @@ function logRefusals(): void {
 }
 
 /** One request per posting, and one to its employer's page when that is known; with several, each line starts with the posting's id. `quiet` leaves out the open ones and those of a source without a check. */
-async function alive(refs: string[], quiet = false): Promise<void> {
+async function alive(refs: string[], quiet = false): Promise<string[]> {
+  // Whose site gave a response, a refusal or a bot check included.
+  const answered: string[] = [];
   for (const ref of refs) {
     const job = db.prepare('SELECT id, source, url, apply_url, status FROM jobs WHERE id = ? OR url = ?').get(ref, ref) as
       | { id: string; source: string; url: string; apply_url: string | null; status: string }
@@ -797,6 +809,7 @@ async function alive(refs: string[], quiet = false): Promise<void> {
         if (onBoard?.state === 'closed') result = onBoard;
         else if (!board && (page.status === 404 || page.status === 410)) result = { state: 'closed', reason: `HTTP ${page.status} from the employer's page` };
       }
+      answered.push(job.id);
     } catch (e) {
       result = { state: 'unknown', reason: e instanceof Error ? e.message : String(e) };
     }
@@ -811,6 +824,7 @@ async function alive(refs: string[], quiet = false): Promise<void> {
     }
     if (!quiet || result.state !== 'open') console.log(`${quiet ? `${job.id}: ` : prefix}${result.state}: ${result.reason}${marked}`);
   }
+  return answered;
 }
 
 function stats(): void {
@@ -888,11 +902,11 @@ function outFolder(id: string): string {
   return join(ROOT, 'out', fileId(id));
 }
 
-/** Each posting in turn; one whose form cannot be read is reported and the others are still read. */
-async function form(ids: string[]): Promise<void> {
-  if (ids.length > 1 && !opts.out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-form-{id}.json');
-  if (ids.length > 1 && opts.url) fail('--url names the form of one posting only');
-  if (opts.url !== undefined && !(/^https?:\/\//i.test(opts.url) && URL.canParse(opts.url))) fail(`--url needs the whole link, with https://, not "${opts.url}"`);
+/** Each posting in turn; one whose form cannot be read is reported and the others are still read. `quiet`, for `prepare`, leaves out what it says itself: which forms nobody can read in code. */
+async function form(ids: string[], out = opts.out, link = opts.url, quiet = false): Promise<void> {
+  if (ids.length > 1 && !out?.includes('{id}')) fail('Several postings need --out with {id} in the file name, e.g. --out data/tmp/apply-form-{id}.json');
+  if (ids.length > 1 && link) fail('--url names the form of one posting only');
+  if (link !== undefined && !(/^https?:\/\//i.test(link) && URL.canParse(link))) fail(`--url needs the whole link, with https://, not "${link}"`);
   for (const id of ids) {
     const job = db.prepare('SELECT id, source, company, title, url, apply_url FROM jobs WHERE id = ?').get(id) as
       | { id: string; source: string; company: string; title: string; url: string; apply_url: string | null }
@@ -903,21 +917,22 @@ async function form(ids: string[]): Promise<void> {
       process.exitCode = 1;
       continue;
     }
-    const prefix = ids.length > 1 ? `${job.id}: ` : '';
+    const prefix = ids.length > 1 || quiet ? `${job.id}: ` : '';
     // The owner's link is kept, so nobody asks for it twice; but not on a Himalayas posting, whose terms want its own link shown.
-    if (opts.url && job.source !== 'himalayas') db.prepare('UPDATE jobs SET apply_url = ? WHERE id = ?').run(opts.url, job.id);
-    // The form of another link is not this one's.
-    for (let old = formFile(job.id); opts.url && old && savedFormUrl(job.id) !== opts.url; old = formFile(job.id)) rmSync(old);
-    const url = opts.url ?? (job.apply_url || job.url);
+    if (link && job.source !== 'himalayas') db.prepare('UPDATE jobs SET apply_url = ? WHERE id = ?').run(link, job.id);
+    // The form of another link is not this one's. A form read in the browser is saved under its own page's URL, not the link's.
+    const sameForm = () => link === job.apply_url || [link, link && formPage(link)].includes(savedFormUrl(job.id));
+    for (let old = formFile(job.id); link && old && !sameForm(); old = formFile(job.id)) rmSync(old);
+    const url = link ?? (job.apply_url || job.url);
     const [, token, jobId] = job.id.split(':');
     const host = formHost(url);
-    if (!opts.url && !job.apply_url && OWNER_LINK_SOURCES.includes(job.source)) {
-      console.log(`${prefix}Owner link: ${job.source}'s apply needs a sign-in; ask the owner for the application link, or whether it is quick apply: ${job.url}`);
+    if (!link && !job.apply_url && OWNER_LINK_SOURCES.includes(job.source)) {
+      if (!quiet) console.log(`${prefix}Owner link: ${job.source}'s apply needs a sign-in; ask the owner for the application link, or whether it is quick apply: ${job.url}`);
       continue;
     }
     let read: { from: string; formUrl: string; questions: Awaited<ReturnType<typeof fetchGreenhouseQuestions>> };
     try {
-      if (job.source === 'greenhouse' && token && jobId && !opts.url) {
+      if (job.source === 'greenhouse' && token && jobId && !link) {
         read = { from: 'Greenhouse Job Board API', formUrl: job.url, questions: await fetchGreenhouseQuestions(token, jobId) };
       } else if (host === 'greenhouse') {
         const [board, , posting] = new URL(url).pathname.split('/').filter(Boolean) as [string, string, string];
@@ -927,7 +942,7 @@ async function form(ids: string[]): Promise<void> {
       } else if (host === 'recruitee') {
         read = { from: 'Recruitee careers API', ...(await fetchRecruiteeQuestions(url)) };
       } else {
-        console.log(`${prefix}No form API; read the form in the browser: ${formPage(url)}`);
+        if (!quiet) console.log(`${prefix}No form API; read the form in the browser: ${formPage(url)}`);
         continue;
       }
     } catch (e) {
@@ -941,13 +956,13 @@ async function form(ids: string[]): Promise<void> {
     emit(
       { id: job.id, company: job.company, title: job.title, url: job.url, formUrl, from, questions },
       `${prefix}${job.company} - ${job.title}: ${questions.length} questions (${from}), ${permit ? `NEEDS A PERMIT ABROAD: "${permit.label}", ` : ''}${video ? `ASKS FOR A VIDEO: "${video.label}", ` : ''}${open.length ? `to answer: ${open.join('; ')}` : 'only the usual fields'}`,
-      opts.out?.replaceAll('{id}', fileId(job.id)),
+      out?.replaceAll('{id}', fileId(job.id)),
     );
   }
 }
 
 /** `use-general`: an application sent with the general CV (/cv) instead of a tailored one gets a copy of it and its ready answers. */
-function useGeneral(ids: string[]): void {
+function useGeneral(ids: string[], quiet = false): void {
   const from = resolve(opts.from ?? join(ROOT, 'out', 'general'));
   const source = join(from, 'cv.md');
   const answers = join(from, 'answers.md');
@@ -962,7 +977,10 @@ function useGeneral(ids: string[]): void {
     const folder = outFolder(id);
     const target = join(folder, 'cv.md');
     if (existsSync(target) && !opts.force) {
-      console.log(`${id}: ${relative(ROOT, target).replaceAll('\\', '/')} already there, kept (--force to replace it)`);
+      // `prepare` runs twice when a form is read in the browser: its own copy is nobody's edit.
+      const same = readFileSync(target, 'utf8') === readFileSync(source, 'utf8');
+      if (same && existsSync(answers) && !existsSync(join(folder, 'answers.md'))) copyFileSync(answers, join(folder, 'answers.md'));
+      if (!same || !quiet) console.log(`${id}: ${relative(ROOT, target).replaceAll('\\', '/')} ${same ? 'is already the general CV' : 'already there, kept (--force to replace it)'}`);
       continue;
     }
     mkdirSync(folder, { recursive: true });
@@ -973,6 +991,79 @@ function useGeneral(ids: string[]): void {
     if (opts.force) rmSync(join(folder, 'notes.md'), { force: true });
     console.log(`${id}: general CV -> ${relative(ROOT, target).replaceAll('\\', '/')}`);
   }
+}
+
+/**
+ * `prepare`: everything between the owner's pick and the answers that needs no model. Run again once the forms it names are
+ * saved: a form file of the last day is not read again.
+ */
+async function prepare(refs: string[]): Promise<void> {
+  const links = new Map(refs.map((ref) => {
+    const [, id = ref, link] = /^(.+?)=(https?:\/\/.+)$/i.exec(ref) ?? [];
+    return [id, link];
+  }));
+  const ids = [...links.keys()];
+  const find = db.prepare('SELECT id, source, url, apply_url, status, flags, description FROM jobs WHERE id = ?');
+  const read = (id: string) => find.get(id) as { id: string; source: string; url: string; apply_url: string | null; status: string; flags: string; description: string } | undefined;
+  const unknown = ids.filter((id) => !read(id));
+  if (unknown.length) fail(`No posting with id ${unknown.join(', ')}`);
+  // Run again within the hour, it asks no site that responded a second time: kariyer.net's bot check counts requests.
+  const checked = (id: string) => join(ROOT, 'data', 'tmp', `alive-${fileId(id)}`);
+  const due = ids.filter((id) => !existsSync(checked(id)) || Date.now() - statSync(checked(id)).mtimeMs > 3_600_000);
+  const answered = await alive(due, true);
+  mkdirSync(join(ROOT, 'data', 'tmp'), { recursive: true });
+  for (const id of answered) writeFileSync(checked(id), '');
+  const open = ids.filter((id) => read(id)?.status !== 'closed');
+  if (open.length) show(open, 'data/tmp/apply-{id}.json');
+  // A form may have changed since yesterday; the company address found for a kariyer.net posting (a file without a form's URL) has not.
+  const savedForm = (id: string) => {
+    const file = formFile(id);
+    return file && ((id.startsWith('kariyer:') && !savedFormUrl(id)) || Date.now() - statSync(file).mtimeMs <= 86_400_000) ? file : undefined;
+  };
+  for (const id of open) {
+    if (links.get(id) || !savedForm(id)) await form([id], 'data/tmp/apply-form-{id}.json', links.get(id), true);
+  }
+  const config = readConfig();
+  const steps = ids.map((id) => {
+    const job = read(id) as NonNullable<ReturnType<typeof read>>;
+    // An old form file still knows the link pasted for a Himalayas posting.
+    const link = links.get(id) ?? (job.apply_url || savedFormUrl(id));
+    const saved = savedForm(id);
+    const text = saved && readFileSync(saved, 'utf8');
+    const formRead: FormRead = !text
+      ? link ? 'unread' : job.source === 'kariyer' ? 'company' : OWNER_LINK_SOURCES.includes(job.source) ? 'owner link' : 'unread'
+      : saved.endsWith('.json') ? { questions: JSON.parse(text).questions } : { text };
+    const formMd = join(outFolder(id), 'form.md');
+    const answersFor = existsSync(formMd) ? formAnswers(readFileSync(formMd, 'utf8'), {}).url : undefined;
+    const formUrl = savedFormUrl(id);
+    const answers = !existsSync(formMd) ? 'none' : answersFor && formUrl && pageKey(answersFor) !== pageKey(formUrl) ? 'another form' : 'this form';
+    const next = nextStep(
+      { answers, emailWritten: existsSync(join(outFolder(id), 'email.md')), flagged: job.flags !== '' && !opts.flagged, closed: job.status === 'closed', form: formRead, hiringEmail: !!hiringEmail(job.description) },
+      { skipVideo: config.application?.skipVideoForms, skipPermit: config.skipForeignPermits, tailor: opts.tailor },
+    );
+    const file = relative(ROOT, saved ?? join(ROOT, 'data', 'tmp', `apply-form-${fileId(id)}.txt`)).replaceAll('\\', '/');
+    return { id, fid: fileId(id), status: job.status, page: formPage(link || job.url), formFile: file, ...next };
+  });
+  // An application already sent keeps its status.
+  for (const s of steps) if ((s.out === 'video' || s.out === 'permit') && ['new', 'evaluated', 'saved'].includes(s.status)) setStatus([s.id], 'skipped', s.out);
+  const going = steps.filter((s) => !s.out);
+  if (going.length && !opts.tailor) useGeneral(going.map((s) => s.id), true);
+
+  const section = (title: string, rows: typeof steps, line: (s: (typeof steps)[number]) => string) => {
+    if (rows.length) console.log(`\n${title}\n${rows.map((s) => `  ${line(s)}`).join('\n')}`);
+  };
+  const at = (step: string) => going.filter((s) => s.step === step);
+  section('OUT OF THE ROUND', steps.filter((s) => s.out), (s) => `${s.id}: ${s.out}`);
+  section(`READ IN THE BROWSER, save each as named (the form's URL first, then its questions; "${USUAL_FIELDS}" when it asks no more), then run prepare again with the ids only`, at('browser'), (s) => `${s.page} -> ${s.formFile}`);
+  section('NEEDS THE OWNER\'S LINK (prepare "<id>=<link>"), or is quick apply and ready', at('owner link'), (s) => `${s.id}: ${s.page}`);
+  section('COMPANY ADDRESS: one company-contact agent each, then run prepare again', at('company'), (s) => `Posting: data/tmp/apply-${s.fid}.json. Output: ${s.formFile}.`);
+  section('FLAGGED: no agent before the owner has seen the flag and said yes (then --flagged)', at('yes to the flag'), (s) => s.id);
+  section('LOOK: may ask for a video or a permit abroad', going.filter((s) => s.look.length), (s) => `${s.id}: ${s.look.join(' | ')}`);
+  section('ALREADY ANSWERED, kept (delete its form.md and email.md to have them written again)', at('answered'), (s) => `out/${s.fid}`);
+  section('ANSWERS FOR ANOTHER FORM: ask the owner, and after a yes delete the file and run prepare again', at('another form'), (s) => `out/${s.fid}/form.md, now ${s.page}`);
+  section('READY, nothing to write', at('ready'), (s) => s.id);
+  if (opts.tailor) section('FORM READ, ready to tailor', at('answers'), (s) => `${s.id}: ${s.formFile}`);
+  else for (const prompt of answerPrompts(at('answers'))) console.log(`\nCV-TAILOR PROMPT\n${prompt}`);
 }
 
 /** `cv-text`: the source CV as text for cv-tailor, so a skill needs neither the PDF's path nor a shell's own tools. */
@@ -1207,6 +1298,10 @@ switch (command) {
   case 'use-general':
     arg(0, 'use-general <id> [<id>...] [--from <folder>] [--force]');
     useGeneral(args);
+    break;
+  case 'prepare':
+    arg(0, 'prepare <id>[=<form url>] [<id>...] [--from <folder>] [--tailor] [--flagged]');
+    await prepare(args);
     break;
   case 'cv-text':
     cvText();

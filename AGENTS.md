@@ -6,7 +6,7 @@ For Codex, Google Antigravity, Gemini CLI, Copilot, Cursor and any other agent a
 
 ## Commands
 
-`apply`, `check`, `cv`, `fill`, `inbox`, `interview`, `outcome`, `profile`, `reply`, `scan`, `tailor`, `upskill`. The procedure of each is `.claude/skills/<name>/SKILL.md`; the files in `.agents/skills/` only point there. When the owner names a command (`/apply`, `$apply`, "run apply") or asks for what it does, read its procedure and follow it step by step. `$ARGUMENTS` is what the owner wrote after the name. Skip what it says about the session's model, and the `model` and `effort` lines at its top: they are for Claude Code.
+`apply`, `check`, `cv`, `fill`, `inbox`, `interview`, `outcome`, `outreach`, `profile`, `reply`, `scan`, `tailor`, `upskill`. The procedure of each is `.claude/skills/<name>/SKILL.md`; the files in `.agents/skills/` only point there. When the owner names a command (`/apply`, `$apply`, "run apply") or asks for what it does, read its procedure and follow it step by step. `$ARGUMENTS` is what the owner wrote after the name. Skip what it says about the session's model, and the `model` and `effort` lines at its top: they are for Claude Code.
 
 The procedures name Claude Code's tools. Do the same job with yours:
 

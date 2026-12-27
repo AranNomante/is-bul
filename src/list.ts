@@ -26,9 +26,9 @@ export interface ListRow {
 
 /**
  * Of 6,600 hires, half had applied within a week of publishing and three quarters within three (StartWire, reported by ERE in 2017):
- * the table marks postings past that, and the new ones.
+ * the table marks postings past two weeks (three until 2026-12-27: over half the owner's applications went to postings that old), and the new ones.
  */
-export const OLD_DAYS = 21;
+export const OLD_DAYS = 14;
 export const NEW_DAYS = 3;
 
 /** SQL for triage order: a new posting counts like two keywords in the title, one of its first week like one (`relevance` gives 3 each). */
