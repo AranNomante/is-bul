@@ -4,6 +4,8 @@ const FORM_PAGE = /\/(?:application|apply|applications\/new|c\/new)$/;
 /** What identifies a posting in an address: host, path and Greenhouse's job id, which company sites carry in the query. */
 export function pageKey(url) {
   const u = new URL(url);
+  // Dover's apply link redirects to its job board's page.
+  if (u.hostname === 'app.dover.com' && u.pathname.startsWith('/apply/')) [u.hostname, u.pathname] = ['jobs.dover.com', u.pathname.slice('/apply'.length)];
   const host = u.hostname.replace(/^www\./, '').replace(/^boards\./, 'job-boards.');
   // One Greenhouse job has three addresses: its board's, the embedded form's and the company site's.
   const board = host.endsWith('greenhouse.io');

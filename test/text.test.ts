@@ -170,3 +170,22 @@ test('htmlToText keeps "<T>" written as text in HTML that has tags of its own', 
   assert.equal(htmlToText('<p>Rust: Vec&lt;T&gt; and more.</p>'), 'Rust: Vec<T> and more.');
   assert.equal(htmlToText('&lt;p&gt;Rust: Vec&amp;lt;T&amp;gt; and more.&lt;/p&gt;'), 'Rust: Vec<T> and more.');
 });
+
+test('hiringEmail: an address that says it takes no CV is not one to apply to', () => {
+  assert.equal(hiringEmail('Ask our recruitment team for a manual review at hr@acme.example - PLEASE DO NOT SEND YOUR CV TO THIS ADDRESS.'), null);
+  assert.equal(hiringEmail('Questions about the role: hr@acme.example (please do not use this address to apply)'), null);
+  for (const text of [
+    'Questions about the role: hr@acme.example (do not send your CV).',
+    'Questions about the role: hr@acme.example. Please do not send your CV to this address.',
+    'Contact hr@acme.example\nPlease do not send applications to this email.',
+    'Please do not send your CV to hr@acme.example.',
+    'Do not apply by email to hr@acme.example, use the form.',
+    'We are unable to consider applications sent to us via email.\n\nWith questions, contact our Talent Team (talent@acme.example).',
+  ]) assert.equal(hiringEmail(text), null, text);
+  for (const rest of ['. Do not send a photo.', ', do not send a cover letter.', ' (please do not apply via LinkedIn).', ', do not send applications via LinkedIn.', " - don't hesitate to use this email for questions.", '. Do not use this address for other enquiries.']) {
+    assert.equal(hiringEmail(`Send your CV to jobs@acme.example${rest}`), 'jobs@acme.example', rest);
+  }
+  for (const before of ['Do not apply via LinkedIn, email', 'We cannot accept applications via LinkedIn, please email', 'We do not accept applications by post, only by email:']) {
+    assert.equal(hiringEmail(`${before} jobs@acme.example`), 'jobs@acme.example', before);
+  }
+});

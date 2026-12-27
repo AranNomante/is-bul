@@ -385,3 +385,79 @@ test('use-general --force deletes the notes of the tailored CV it replaces, and 
   assert.equal(readFileSync(join(folder, 'cv.md'), 'utf8'), '# General');
   assert.equal(existsSync(join(folder, 'notes.md')), false);
 });
+
+test('prepare keeps a form saved for a pasted link, reads an old one again and leaves an application alone', () => {
+  const link = 'https://jobs.ashbyhq.com/acme/1';
+  const stub = join(dir, 'open.mjs');
+  writeFileSync(stub, "globalThis.fetch = async (url) => { console.log('REQUEST', String(url)); return new Response('{}', { status: 200 }); };");
+  const run = (...args: string[]) => cli(['prepare', ...args], ['--import', pathToFileURL(stub).href]).out;
+  const formOf = (id: string, ext: string) => join(dir, 'data', 'tmp', `apply-form-${id.replaceAll(':', '_')}.${ext}`);
+  mkdirSync(join(dir, 'out', 'general'), { recursive: true });
+  writeFileSync(join(dir, 'out', 'general', 'cv.md'), 'CV');
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...config, application: { skipVideoForms: true }, contact: { name: 'Ada Lovelace' } }));
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  const add = (id: string, status: string) =>
+    d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, status, first_seen, last_seen)
+      VALUES (?, ?, 'Acme', 'Engineer', 'Remote', 'https://acme.test/x', 'Build APIs.', ?, 'core', 0, ?, '', '')`).run(id, id.split(':')[0] as string, id, status);
+  const row = (id: string) => ({ ...d.prepare('SELECT status, notes FROM jobs WHERE id = ?').get(id) }) as { status: string; notes: string };
+  try {
+    for (const id of ['linkedin:71', 'himalayas:71', 'kariyer:71']) {
+      add(id, 'evaluated');
+      assert.match(run(`${id}=${link}`), /READ IN THE BROWSER[^\n]*\n {2}https:\/\/jobs\.ashbyhq\.com\/acme\/1\/application -> /, id);
+      const file = formOf(id, 'txt');
+      writeFileSync(file, `${link}/application\nWhy Acme?\n`);
+      assert.match(run(`${id}=${link}`), /CV-TAILOR PROMPT/, `${id}, the same command again`);
+      assert.ok(existsSync(file), id);
+      const days = new Date(Date.now() - 5 * 86_400_000);
+      utimesSync(file, days, days);
+      const again = run(id);
+      assert.match(again, /READ IN THE BROWSER[^\n]*\n {2}https:\/\/jobs\.ashbyhq\.com\/acme\/1\/application -> /, `${id}, five days later`);
+      assert.doesNotMatch(again, /CV-TAILOR PROMPT/, id);
+    }
+    // A company address does not get old, and a site is not asked again within the hour.
+    add('kariyer:72', 'evaluated');
+    writeFileSync(formOf('kariyer:72', 'txt'), 'Apply by email: ik@acme.example\n');
+    utimesSync(formOf('kariyer:72', 'txt'), 1e9, 1e9);
+    const first = run('kariyer:72');
+    assert.match(first, /REQUEST/);
+    assert.match(first, /CV-TAILOR PROMPT/);
+    // A posting with nothing to say about it gets no line of its own; a flag or an address to apply at does.
+    assert.doesNotMatch(first, /Acme - Engineer|general CV ->/);
+    d.prepare("UPDATE jobs SET description = 'Send your CV to jobs@acme.example' WHERE id = 'kariyer:72'").run();
+    assert.match(run('kariyer:72'), /^Acme - Engineer; HIRING ADDRESS: jobs@acme\.example/m);
+    d.prepare("UPDATE jobs SET description = 'Build APIs.' WHERE id = 'kariyer:72'").run();
+    // Ready answers written after the first run, and the agent's email.
+    writeFileSync(join(dir, 'out', 'general', 'answers.md'), 'ANSWERS');
+    writeFileSync(join(dir, 'out', 'kariyer_72', 'email.md'), 'To: ik@acme.example');
+    const second = run('kariyer:72');
+    assert.doesNotMatch(second, /REQUEST|CV-TAILOR PROMPT/);
+    assert.match(second, /ALREADY ANSWERED[^\n]*\n {2}out\/kariyer_72\n?/);
+    assert.ok(existsSync(join(dir, 'out', 'kariyer_72', 'answers.md')));
+    // A check that got no answer is made again; the answers for the form of an earlier link are not this one's.
+    add('hn:73', 'evaluated');
+    const online = readFileSync(stub, 'utf8');
+    writeFileSync(stub, "globalThis.fetch = async (url) => { console.log('REQUEST', String(url)); throw new Error('offline'); };");
+    add('kariyer:73', 'evaluated');
+    assert.match(run('kariyer:73'), /REQUEST/);
+    writeFileSync(stub, online);
+    assert.match(run('kariyer:73'), /REQUEST/);
+    mkdirSync(join(dir, 'out', 'hn_73'), { recursive: true });
+    writeFileSync(join(dir, 'out', 'hn_73', 'form.md'), 'No cover letter.\nForm: https://jobs.ashbyhq.com/acme/0/application\n');
+    writeFileSync(formOf('hn:73', 'txt'), `${link}/application\nWhy Acme?\n`);
+    assert.match(run(`hn:73=${link}`), /ANSWERS FOR ANOTHER FORM[^\n]*\n {2}out\/hn_73\/form\.md/);
+    writeFileSync(join(dir, 'out', 'hn_73', 'form.md'), `No cover letter.\nForm: ${link}?utm_source=x\n`);
+    assert.match(run('hn:73'), /ALREADY ANSWERED[^\n]*\n {2}out\/hn_73/);
+    for (const [id, status] of [['hn:71', 'applied'], ['hn:72', 'evaluated']] as const) {
+      add(id, status);
+      writeFileSync(formOf(id, 'json'), JSON.stringify({ formUrl: link, questions: [{ label: 'Upload a video introducing yourself', required: true, type: 'text' }] }));
+      assert.match(run(id), new RegExp(`OUT OF THE ROUND\\n {2}${id}: video`));
+      run(id);
+    }
+    assert.deepEqual(row('hn:71'), { status: 'applied', notes: '' });
+    assert.equal(row('hn:72').status, 'skipped');
+    assert.equal(row('hn:72').notes.match(/video/g)?.length, 1);
+  } finally {
+    d.exec("DELETE FROM jobs WHERE id IN ('linkedin:71', 'himalayas:71', 'kariyer:71', 'kariyer:72', 'kariyer:73', 'hn:71', 'hn:72', 'hn:73')");
+    d.close();
+  }
+});

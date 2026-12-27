@@ -73,6 +73,11 @@ test('inBlockedCountry matches country names and aliases in the location as whol
   assert.equal(inBlockedCountry('Indiana, US', countries), false);
   assert.equal(inBlockedCountry('Remote, Worldwide', countries), false);
   assert.equal(inBlockedCountry('Remote (India)', []), false);
+  // freehire's guess names countries by code: blocked only when it names no other country.
+  assert.equal(inBlockedCountry("Remote; freehire's guess: IN only", countries), true);
+  assert.equal(inBlockedCountry("Europe; freehire's guess: IN, BR only; Remote", countries), true);
+  assert.equal(inBlockedCountry("Remote; freehire's guess: IN, DE only", countries), false);
+  assert.equal(inBlockedCountry('Remote in Europe', countries), false);
 });
 
 test('dropReason names the first reason a posting is left out, or null', () => {

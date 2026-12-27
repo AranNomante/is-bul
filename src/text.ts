@@ -149,13 +149,21 @@ const NOT_HIRING = /accommodat|accessib|adjustment|disabilit|privacy|gdpr|kvkk|d
 // What a posting says around the address it takes applications or questions about the role at.
 const HIRING = /\b(?:apply|application|resume|cv|hiring|recruit\w*|position|role|get in touch|reach out|contact|email|e-mail|send|talk|jobs?|careers?)\b|başvur|özgeçmiş|(?:^|[\s:(])(?:ik|kariyer|jobs?|careers?|hr|hiring|talent|recruiting|apply)@/i;
 
+// What a posting says around an address that takes no applications: before it, or in the rest of its sentence and the next one.
+// "Do not send a cover letter" or "do not apply via LinkedIn" says nothing against the address.
+const DO_NOT = String.raw`\b(?:do not|don['’]t|never) `;
+const SEND_CV = String.raw`(?:send|submit|e-?mail) (?:us )?(?:your |any )?(?:cvs?|resumes?|applications?)`;
+const THIS_ADDRESS = '(?:this|that) (?:e-?mail address|e-?mail|address)';
+const NO_CV_BEFORE = new RegExp(`${DO_NOT}(?:${SEND_CV}|apply|use)(?: by e-?mail)?(?: to| at)?\\s*$|\\b(?:unable to|cannot|not) (?:consider|accept) (?:cvs|resumes|applications) (?:sent )?(?:to us )?(?:by|via|through) e-?mail\\b`, 'i');
+const NO_CV_AFTER = new RegExp(`^[^.!?\\n]{0,40}(?:[.!?)\\s]+(?:please )?)?${DO_NOT}(?:${SEND_CV}(?: to ${THIS_ADDRESS})?\\s*(?:[.,;!?)\\n]|$)|use ${THIS_ADDRESS} (?:to apply|for applications))`, 'i');
+
 /** The address the posting itself gives for applications or questions about the role, or null. */
 export function hiringEmail(text: string): string | null {
   for (const m of text.matchAll(ANY_EMAIL)) {
     const before = text.slice(Math.max(0, m.index - 160), m.index);
     // Only the address's own sentence and the one before it: a footer's privacy notice may follow.
     const near = `${before.split(/(?<=[.!?\n])\s+/).slice(-2).join(' ')}${m[0]}`;
-    if (HIRING.test(near) && !NOT_HIRING.test(near)) return m[0];
+    if (HIRING.test(near) && !NOT_HIRING.test(near) && !NO_CV_BEFORE.test(near.slice(0, -m[0].length)) && !NO_CV_AFTER.test(text.slice(m.index + m[0].length))) return m[0];
   }
   return null;
 }

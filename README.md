@@ -65,6 +65,7 @@ In Claude Code:
 | `/inbox` | Searches your Gmail (through the Gmail connector) for employers' answers to the applications you sent, one narrow search per application, and suggests replies, rejections, interviews and offers to record; records only what you approve and never sends, labels or deletes mail. |
 | `/reply <id>` | Drafts your answer to an employer's mail about one application, into `out/<id>/reply.md`. It first checks the mail for text hidden from you, lines aimed at an AI, misleading links and scam signs (fees, ID or bank details, chat-only interviews, unpaid real work), and stops to show you any. Then it asks you for the facts only you know. You send the reply yourself. |
 | `/interview <id>` | Interview prep for a posting you applied to: what the company does (from its own site), likely questions with the real examples to answer them, honest answers for your gaps, questions to ask and what not to claim, in `out/<id>/interview.md`. Then, if you want, a mock interview in chat: one question at a time with short feedback. `/interview <id> mock` goes straight to the mock. |
+| `/outreach <id>` | Finds who is probably hiring for a posting (hiring manager, technical founder or team lead) on public pages, and drafts a short personal message to them in `out/<id>/outreach.md`. You check it and send it yourself; the dashboard then shows whether such messages bring more answers. |
 | `/upskill [min score]` | Ranks the requirements your saved evaluations mark as missing by how many good-fit postings ask for them, and suggests what to learn first. Offers to rescore stored postings when your profile has changed since. |
 | `/profile [cv.pdf]` | First setup, or an update when your CV or preferences change. |
 
@@ -128,6 +129,7 @@ For each posting you apply to, a folder `out/<id>/` (every `:` in the id becomes
 | `form.md` | Suggested answers to the application form, when there is one. Every question gets an answer; one that rests on an assumption is marked `assumed`, so look at those first. |
 | `email.txt` | When the posting itself gives applicants an address: a short email to it, to send from your own mail once you have submitted the form, if there is one. For kariyer.net postings: an email to an address printed on the company's own website (careers or HR first). Without an address you apply on kariyer.net. |
 | `interview.md` | Written by `/interview`, for you only: your prep pack for this posting's interview. |
+| `outreach.md` | Written by `/outreach`: who to write to and how sure that is, the message, a short version for LinkedIn, and what to check first. |
 | `followup.md` | Written by `/outcome silent` when an application has had no news for 14 days: a follow-up email for you to edit and send. |
 | `reply.md` | Written by `/reply`: your draft answer to an employer's mail, then notes for you (what the mail check found, what to fill in, where each fact comes from). |
 
@@ -191,7 +193,7 @@ Stored postings you have not acted on are deleted when they start to match these
 
 ### Troubleshooting
 
-- **A source says "skipped".** It was fetched recently, or a fetch of it was stopped: every source has a minimum interval. `node src/cli.ts fetch --force` ignores it for one run; use it sparingly.
+- **A source says "skipped".** It was fetched recently, or a fetch of it was stopped: every source has a minimum interval. `node src/cli.ts fetch --force` ignores it for one run; use it sparingly. It sends the same searches again, so soon after a fetch it finds little or nothing new.
 - **kariyer.net answers 403 or shows a captcha.** That is its bot check. Wait a few hours and try again; never solve or get around it.
 - **A page shows a bot check in the built-in browser** (Himalayas pages often do). Open the link yourself. is-bul does not get around it, so it writes the CV without seeing the form; paste the form's questions if you want answers.
 - **No PDF.** Install pandoc and Chrome, Edge or Chromium. Or paste the Markdown into Google Docs (Edit > Paste from Markdown) and download it as PDF.
@@ -290,6 +292,7 @@ Claude Code içinde:
 | `/inbox` | Gönderdiğin başvurulara işverenlerden gelen cevapları Gmail'inde (Gmail bağlayıcısıyla) arar, her başvuru için tek bir dar aramayla; kaydedilecek cevap, ret, mülakat ve teklifleri önerir, yalnızca onayladıklarını kaydeder, hiçbir postayı göndermez, etiketlemez ya da silmez. |
 | `/reply <id>` | Bir başvuru hakkında işverenden gelen e-postaya cevabını `out/<id>/reply.md` dosyasına taslak olarak yazar. Önce e-postada senden gizlenmiş metin, bir yapay zekâya yönelik satırlar, yanıltıcı linkler ve dolandırıcılık işaretleri (ücret, kimlik ya da banka bilgisi, yalnızca sohbetle mülakat, ücretsiz gerçek iş) arar; bulursa durup sana gösterir. Sonra yalnızca senin bildiğin bilgileri sorar. Cevabı kendin gönderirsin. |
 | `/interview <id>` | Başvurduğun bir ilan için mülakat hazırlığı: şirketin ne yaptığı (kendi sitesinden), olası sorular ve onları cevaplayacağın gerçek örnekler, eksiklerin için dürüst cevaplar, soracağın sorular ve iddia etmemen gerekenler, `out/<id>/interview.md` içinde. İstersen ardından sohbette bir deneme mülakatı: her seferinde bir soru ve kısa geri bildirim. `/interview <id> mock` doğrudan denemeye geçer. |
+| `/outreach <id>` | Bir ilan için işe alımı büyük olasılıkla yapan kişiyi (işe alım yöneticisi, teknik kurucu ya da ekip lideri) herkese açık sayfalardan bulur ve ona `out/<id>/outreach.md` içinde kısa, kişisel bir mesaj taslağı yazar. Kontrol edip kendin gönderirsin; pano da bu mesajların daha çok cevap getirip getirmediğini gösterir. |
 | `/upskill [en düşük puan]` | Kayıtlı değerlendirmelerin eksik dediği şartları, iyi eşleşen ilanlardan kaçının istediğine göre sıralar ve önce neyi öğrenmen gerektiğini önerir. Profilin o zamandan beri değiştiyse kayıtlı ilanları yeniden puanlamayı teklif eder. |
 | `/profile [cv.pdf]` | İlk kurulum; CV'n ya da tercihlerin değişince güncelleme. |
 
@@ -353,6 +356,7 @@ Başvurduğun her ilan için, gereken dosyalarla bir `out/<id>/` klasörü (id'd
 | `form.md` | Varsa başvuru formu için önerilen cevaplar. Her soruya bir cevap yazılır; varsayıma dayananlar `assumed` diye işaretlidir, önce onlara bak. |
 | `email.txt` | İlan adaylara kendisi bir adres veriyorsa: o adrese, varsa formu gönderdikten sonra kendi e-postandan göndereceğin kısa bir e-posta. kariyer.net ilanları için: şirketin kendi sitesinde yazan bir adrese (önce kariyer ya da İK adresi) bir e-posta. Adres bulunamazsa kariyer.net üzerinden başvurursun. |
 | `interview.md` | `/interview` yazar, yalnızca senin için: bu ilanın mülakatı için hazırlık dosyan. |
+| `outreach.md` | `/outreach` yazar: kime yazılacağı ve bunun ne kadar kesin olduğu, mesaj, LinkedIn için kısa hâli ve önce neyi kontrol edeceğin. |
 | `followup.md` | Bir başvurudan 14 gündür haber gelmediğinde `/outcome silent` yazar: düzenleyip kendin göndereceğin bir hatırlatma e-postası. |
 | `reply.md` | `/reply` yazar: işverenin e-postasına cevap taslağın, ardından sana notlar (e-posta kontrolünün bulduğu, doldurman gerekenler, her bilginin kaynağı). |
 
@@ -416,7 +420,7 @@ Henüz dokunmadığın kayıtlı ilanlar bu kurallara takılınca silinir.
 
 ### Sorun giderme
 
-- **Bir kaynak "skipped" diyor.** Yakın zamanda çekilmiş: her kaynağın en kısa çekme aralığı var. `node src/cli.ts fetch --force` bir seferliğine bunu yok sayar; idareli kullan.
+- **Bir kaynak "skipped" diyor.** Yakın zamanda çekilmiş: her kaynağın en kısa çekme aralığı var. `node src/cli.ts fetch --force` bir seferliğine bunu yok sayar; idareli kullan. Aynı aramaları yeniden yapar; son çekmeden hemen sonra yeni ilan ya çok az çıkar ya hiç çıkmaz.
 - **kariyer.net 403 veriyor ya da captcha gösteriyor.** Bu onun bot kontrolü. Birkaç saat bekleyip yeniden dene; asla çözmeye ya da atlatmaya çalışma.
 - **Yerleşik tarayıcıda bir sayfa bot kontrolü gösteriyor** (Himalayas sayfaları sık gösterir). Linki kendin aç. is-bul bunu atlatmaz, bu yüzden CV'yi formu görmeden yazar; cevap istersen formun sorularını yapıştır.
 - **PDF yok.** pandoc ile Chrome, Edge ya da Chromium kur. Ya da Markdown'ı Google Docs'a Markdown olarak yapıştırıp PDF olarak indir.

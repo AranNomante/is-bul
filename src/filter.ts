@@ -91,7 +91,8 @@ const TR_CITY = words(TR_CITIES);
 // work. A merged duplicate's city may follow it.
 const OPEN_TO_MANY = /;\s*(?:open to turkey|freehire's guess: turkey) and \d+ other countries/;
 // The same for a posting it reads as open in a few countries, none of them Turkey ("freehire's guess: DE, AT only").
-const OPEN_ELSEWHERE = /;\s*freehire's guess: [a-z]{2}(?:, [a-z]{2})* only/;
+const OPEN_ELSEWHERE = /;\s*freehire's guess: ([a-z]{2}(?:, [a-z]{2})*) only/;
+const COUNTRY_NAME = new Intl.DisplayNames(['en'], { type: 'region' });
 
 /**
  * An on-site or hybrid posting in a Turkish city that is not on `onsiteCities` (config.json): the source's remote flag says
@@ -234,10 +235,13 @@ export function widenLocation(location: string, remote: boolean | null, text: st
   return [location, OPEN_NOTE].filter(Boolean).join('; ');
 }
 
-/** Whether the location names a country on `blockedCountries`, or one of its aliases, as whole words. */
+/** Whether the location names a country on `blockedCountries`, or one of its aliases, as whole words, or freehire reads the posting as open in such countries only. */
 export function inBlockedCountry(location: string, countries: BlockedCountry[] = []): boolean {
   const terms = countries.flatMap((c) => [c.name, ...(c.aliases ?? [])]).map((t) => escapeRe(norm(t)));
-  return terms.length > 0 && words(terms.join('|')).test(norm(location));
+  if (!terms.length) return false;
+  const blocked = words(terms.join('|'));
+  const only = norm(location).match(OPEN_ELSEWHERE)?.[1]?.split(', ');
+  return blocked.test(norm(location)) || !!only?.every((code) => blocked.test(norm(COUNTRY_NAME.of(code.toUpperCase()) ?? '')));
 }
 
 /** The config lists and switches `dropReason` checks. */
