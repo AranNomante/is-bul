@@ -35,9 +35,14 @@ export const ATTRS = String.raw`(?:[^>=]|${QUOTED}|(?!${QUOTED})=)*`;
 export const OPEN_TAG = new RegExp(String.raw`<([a-z][a-z0-9]*)\b(${ATTRS})>`, 'gi');
 // Elements whose content is text no page shows. Text left loose in a head does show: browsers move it into the body.
 export const RAW_TEXT = new RegExp(String.raw`<(script|style|title|template)\b${ATTRS}>([\s\S]*?)<\/\1\s*>`, 'gi');
-export const LIST_ITEM = new RegExp(String.raw`<li\b${ATTRS}>`, 'gi');
-const BLOCK = new RegExp(String.raw`<(?:p|div|tr|h[1-6]|ol|ul|table|blockquote|hr)\b${ATTRS}>`, 'gi');
-export const ANY_TAG = new RegExp(`<(?!>)${ATTRS}>`, 'g');
+const LIST_ITEM = new RegExp(String.raw`<li\b${ATTRS}>`, 'gi');
+const PARAGRAPH = new RegExp(String.raw`<p\b${ATTRS}>`, 'gi');
+// Opening tags that start a new line, with the line break before them when there is one already.
+const BLOCK_TAG = String.raw`<(?:div|tr|h[1-6]|table|section|article|blockquote|pre|hr)\b${ATTRS}>`;
+const BLOCKS = new RegExp(String.raw`(\n[ \t]*)?${BLOCK_TAG}(?:\s*${BLOCK_TAG})*`, 'gi');
+/** The end of a table cell, a space in plain text: without one, the words of two cells would be one. */
+const CELL_END = /<\/t[dh]\s*>/gi;
+const ANY_TAG = new RegExp(`<(?!>)${ATTRS}>`, 'g');
 
 /** A tag's attributes in their order, names in lowercase, values with or without quotes and decoded. */
 export const attributes = (attrs: string): [string, string][] =>
@@ -53,13 +58,18 @@ export function htmlText(html: string): string {
       .replace(COMMENT, '')
       .replace(RAW_TEXT, '')
       .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/li>(?!\s*<(?:li\b|\/))/gi, '\n')
       .replace(LIST_ITEM, '\n- ')
-      .replace(BLOCK, '\n')
-      .replace(/<\/(p|div|h[1-6]|ul|ol|li|tr|table|section|article|blockquote|pre)>/gi, '\n')
+      .replace(/<\/(p|div|h[1-6]|ul|ol|dt|dd|tr|table|section|article|blockquote|pre)>/gi, '\n')
+      .replace(BLOCKS, (_, lineBreak?: string) => lineBreak ?? '\n')
+      .replace(PARAGRAPH, '\n\n')
+      .replace(CELL_END, ' ')
       .replace(ANY_TAG, ''),
   )
     .replace(/[ \t ]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
+    // "<li><p>" leaves a bullet alone on its line.
+    .replace(/^-\n+(?!-)/gm, '- ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

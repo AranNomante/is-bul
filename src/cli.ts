@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -31,7 +31,8 @@ const USAGE = `is-bul (run from the repository root)
       Fetch every source, remove invisible characters and flag hidden text or lines addressed to an AI, pre-filter
       (age, blocked companies, AI interviews, location, lane), store new postings; then delete stored postings not yet
       acted on that the pre-filter now drops, move the untriaged ones to the lane config.json now gives them, and count
-      what waits for triage per lane (--lane triages only its own), the flagged postings listed.
+      what waits for triage per lane (--lane triages only its own), the flagged postings listed. Files in data/tmp older
+      than 30 days are deleted.
   node src/cli.ts websearch-save <file.json>
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
@@ -257,6 +258,18 @@ async function fetchAll(): Promise<void> {
   const removed = removeDropped(db, config, (id) => existsSync(outFolder(id)), read);
   await completeRecruiteeLinks();
   reportPending(added, removed);
+  cleanTemp();
+}
+
+const TEMP_DAYS = 30;
+
+/** Deletes the files commands and agents left in data/tmp long ago: postings, forms and the CV as text. A folder there is the owner's own. */
+function cleanTemp(): void {
+  const tmp = join(ROOT, 'data', 'tmp');
+  for (const name of readdirSync(tmp)) {
+    const file = statSync(join(tmp, name), { throwIfNoEntry: false });
+    if (file?.isFile() && Date.now() - file.mtimeMs > TEMP_DAYS * 86_400_000) rmSync(join(tmp, name), { force: true });
+  }
 }
 
 /**

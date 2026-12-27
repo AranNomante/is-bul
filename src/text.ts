@@ -1,8 +1,6 @@
-import { ANY_TAG, ATTRS, decodeEntities, escapeTail, LIST_ITEM, stripHidden } from './html.ts';
+import { decodeEntities, escapeTail, htmlText, stripHidden } from './html.ts';
 
 export { decodeEntities };
-
-const PARAGRAPH = new RegExp(String.raw`<p\b${ATTRS}>`, 'gi');
 
 /**
  * Plain text from posting HTML, including Greenhouse's entity-escaped HTML. What a reader of the page does not see
@@ -10,18 +8,7 @@ const PARAGRAPH = new RegExp(String.raw`<p\b${ATTRS}>`, 'gi');
  * is where a line addressed to an AI would hide.
  */
 export function htmlToText(html: string): string {
-  const s = stripHidden(escapeTail(/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html))
-    .replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(LIST_ITEM, '\n- ')
-    .replace(PARAGRAPH, '\n\n')
-    .replace(/<\/(p|div|h[1-6]|ul|ol|tr|table|section|article|blockquote|pre)>/gi, '\n')
-    .replace(ANY_TAG, '');
-  return decodeEntities(s)
-    .replace(/[ \t ]+/g, ' ')
-    .replace(/ ?\n ?/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return htmlText(stripHidden(escapeTail(/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html)));
 }
 
 // UTF-8 bytes that were decoded as Latin-1 upstream, e.g. "â\u0080\u0099" for "’".

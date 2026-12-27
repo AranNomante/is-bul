@@ -113,6 +113,12 @@ test('needsForeignPermit finds a required permit, residence or citizenship abroa
     'We do not require you to be authorized to work in the US. You must have the right to work in the UK.',
     'No US citizenship needed\nMust have the right to work in the UK',
     'Visa support: no\nUS citizenship',
+    'You must be based in Poland. Our team in Turkey will help you.',
+    'You must be based in Poland or Romania.',
+    'You must be based in the EU, we cannot hire in Turkey.',
+    'You must be based in Poland, not Turkey.',
+    'You must be based in the EU, Turkey-based applicants cannot be considered.',
+    'You must have the right to work in the UK, and you will work with our Turkey team.',
   ]) {
     assert.equal(needsForeignPermit(s), true, s);
   }
@@ -124,6 +130,14 @@ test('needsForeignPermit finds a required permit, residence or citizenship abroa
     'If you are located in the EU or UK visit our privacy policy.',
     'You do not need to be authorized to work in the US or to hold an EU work permit.',
     'You must be based in the UK or Europe.',
+    'You must be based in Poland, Romania or Turkey.',
+    'You must be eligible to work in the UK or Turkey.',
+    'Are you authorized to work in the EU, UK, or Türkiye?',
+    'You must be based in the U.S., U.K. or Turkey.',
+    'You must be based in the EU or in Turkey.',
+    'You must be located in Romania, Bulgaria, or anywhere in Turkey.',
+    'You must be located in Poland & Turkey.',
+    'No UK passport, Turkey residence or EU citizenship needed.',
     'You should be based in EU time zones.',
     'We work with US citizens and companies.',
   ]) {

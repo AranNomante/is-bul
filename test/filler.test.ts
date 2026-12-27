@@ -166,6 +166,30 @@ test('postingFor finds a posting by its own page or its form, and nothing else',
   assert.equal(id('https://acme.test/login'), undefined);
 });
 
+test('postingFor takes the closest link, not the first', () => {
+  const list = { id: 'list', urls: ['https://acme.test/careers'] };
+  const byPath = { id: 'path', urls: ['https://acme.test/careers/backend'] };
+  const byQuery = { id: 'query', urls: ['https://acme.test/careers?id=2'] };
+  for (const postings of [[list, byPath, byQuery], [byQuery, byPath, list]]) {
+    assert.equal(postingFor('https://acme.test/careers/backend', postings)?.id, 'path');
+    assert.equal(postingFor('https://acme.test/careers?id=2', postings)?.id, 'query');
+    assert.equal(postingFor('https://acme.test/careers', postings)?.id, 'list');
+  }
+});
+
+test('postingFor tells jobs apart that only the query names', () => {
+  const one = { id: '1', urls: ['https://acme.test/job?id=1&utm_source=x'] };
+  const two = { id: '2', urls: ['https://acme.test/job?id=2'] };
+  const id = (url: string, postings = [one, two]) => postingFor(url, postings)?.id;
+  assert.equal(id('https://acme.test/job?id=1&utm_source=y'), '1');
+  assert.equal(id('https://acme.test/job?lang=en&id=2'), '2');
+  assert.equal(id('https://acme.test/job?id=3'), undefined);
+  assert.equal(id('https://acme.test/job/5?lang=tr', [{ id: '5', urls: ['https://acme.test/job/5?lang=en'] }]), '5', 'the same job in another language');
+  assert.equal(id('https://acme.test/job?id=2', [one]), undefined);
+  assert.equal(id('https://acme.test/job'), undefined, 'either of the two');
+  assert.equal(id('https://acme.test/job', [one]), '1');
+});
+
 test('writeFiller packs the postings that have a CV, with form.md as answers', () => {
   const folder = join(dir, 'acme_1');
   mkdirSync(folder);
@@ -211,6 +235,10 @@ test('writeFiller leaves out a posting whose CV or cover letter changed after it
   assert.equal(packed(), 0, 'an old letter');
   write('Ada-Lovelace-Cover-Letter.pdf', 400);
   assert.equal(packed(), 1);
+  const letter = () => writeFiller(join(dir, 'filler-stale'), [{ job, folder }], contact, 'Izmir')[0]?.files.letter?.name;
+  assert.equal(letter(), 'Ada-Lovelace-Cover-Letter.pdf');
+  rmSync(join(folder, 'cover-letter.md'));
+  assert.equal(letter(), undefined, 'the PDF of a deleted letter');
 });
 
 test('fillerContact encodes an address and keeps text that is none', () => {
