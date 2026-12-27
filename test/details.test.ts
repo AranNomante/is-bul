@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import timers from 'node:timers/promises';
 import { openDb } from '../src/db.ts';
+import { refusedHosts } from '../src/http.ts';
 import { fetchKariyer } from '../src/sources/kariyer.ts';
 import { fetchLinkedin } from '../src/sources/linkedin.ts';
 import { storeJobs } from '../src/store.ts';
@@ -30,6 +31,7 @@ afterEach(() => {
   mock.restoreAll();
   syncBuiltinESMExports();
   globalThis.fetch = realFetch;
+  refusedHosts.clear();
 });
 
 /** Three cards on the first page: Acme's role, stored already from another source, one of a blocked company, and a new one. */
@@ -132,6 +134,7 @@ test('kariyer.net and LinkedIn leave out a search the site turns down, and stop 
   const searches = ['bad', 'a', 'no', 'c'];
   const run = (statuses: Record<string, number>, names = searches) => {
     asked = [];
+    refusedHosts.clear();
     globalThis.fetch = (async (url: string) => {
       const { searchParams } = new URL(url);
       const q = searchParams.get('kw') ?? searchParams.get('keywords');
@@ -151,6 +154,24 @@ test('kariyer.net and LinkedIn leave out a search the site turns down, and stop 
     assert.deepEqual([...new Set(asked)], ['bad', 'a', 'no'], site);
     await assert.rejects(run({ bad: 404 }, ['bad'])[site](), { cause: 404 }, site);
   }
+});
+
+test('kariyer.net and LinkedIn go on to the next job page after one that is gone', async () => {
+  const run = async (fetchJobs: typeof fetchKariyer, detail: RegExp, card: (id: number) => string, page: string) => {
+    let lists = 0;
+    globalThis.fetch = (async (url: string) => {
+      const id = url.match(detail)?.[1];
+      if (!id) return new Response(lists++ ? '' : [1, 2, 3].map(card).join(''));
+      return id === '1' ? new Response('', { status: 404 }) : new Response(page);
+    }) as typeof fetch;
+    const jobs = await fetchJobs({ ...config, kariyerSearches: ['/is-ilanlari?kw=x'], linkedinSearches: [{ keywords: 'x', location: 'Turkey' }] }, openDb(':memory:'));
+    return jobs.filter((j) => j.description.includes('Build APIs.')).map((j) => j.externalId);
+  };
+  mock.method(console, 'warn', () => {});
+  assert.deepEqual(await run(fetchKariyer, /is-ilani\/x-(\d+)/, (id) => `<div data-test="ad-card"><a href="/is-ilani/x-${id}"><p data-test="ad-card-title">Backend Engineer</p>
+    <p data-test="subtitle">Company ${id}</p><p data-test="location">İstanbul</p></a></div>`, '<div data-test="qualifications-and-job-description">Build APIs.</div>'), ['2', '3']);
+  assert.deepEqual(await run(fetchLinkedin, /jobPosting\/(\d+)/, (id) => `<div data-entity-urn="urn:li:jobPosting:${id}"><h3 class="base-search-card__title">Backend Engineer</h3>
+    <h4 class="base-search-card__subtitle">Company ${id}</h4><span class="job-search-card__location">Turkey</span></div>`, '<div class="show-more-less-html__markup">Build APIs.</div>'), ['2', '3']);
 });
 
 test('fetchLinkedin says so when it can read no card, or no text, on the pages it gets', async () => {

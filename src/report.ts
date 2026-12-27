@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { LANES, VERDICTS } from './evals.ts';
+import { KIND_STATUS } from './outcome.ts';
 
 /** Workflow order of `jobs.status`; the funnel, `status` and the CLI help follow it. */
 export const STATUSES = ['new', 'evaluated', 'saved', 'applied', 'interview', 'offer', 'rejected', 'skipped', 'closed'];
@@ -36,7 +37,7 @@ export interface Sent {
   /** Days between publishing and applying; null when either date is unknown. */
   age: number | null;
   cv: CvKind;
-  /** Kinds of the recorded events. */
+  /** Kinds of the recorded events, and the one its status stands for: `status <id> rejected` records no event. */
   events: string[];
 }
 
@@ -160,12 +161,13 @@ export function replies(sent: Sent[]): Replies {
 /** The applications of the database; `cvOf` says which CV a posting went out with. */
 function sentApplications(db: DatabaseSync, cvOf: (id: string) => CvKind): Sent[] {
   const rows = db
-    .prepare(`SELECT j.id, j.source, COALESCE(e.lane, j.lane_hint) AS lane, e.score, COALESCE(e.remote, 'unknown') AS remote,
+    .prepare(`SELECT j.id, j.source, j.status, COALESCE(e.lane, j.lane_hint) AS lane, e.score, COALESCE(e.remote, 'unknown') AS remote,
         CAST(julianday(j.applied_at) - julianday(j.posted_at) AS INTEGER) AS age,
         (SELECT group_concat(v.kind) FROM events v WHERE v.job_id = j.id) AS events
       FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE j.status IN ('applied', 'interview', 'offer', 'rejected')`)
-    .all() as unknown as (Omit<Sent, 'cv' | 'events'> & { id: string; events: string | null })[];
-  return rows.map(({ id, events, ...r }) => ({ ...r, cv: cvOf(id), events: events?.split(',') ?? [] }));
+    .all() as unknown as (Omit<Sent, 'cv' | 'events'> & { id: string; status: string; events: string | null })[];
+  const kindOf = (status: string) => Object.keys(KIND_STATUS).filter((kind) => KIND_STATUS[kind] === status);
+  return rows.map(({ id, status, events, ...r }) => ({ ...r, cv: cvOf(id), events: [...(events?.split(',') ?? []), ...kindOf(status)] }));
 }
 
 /** The one line that says whether the reply table can be read yet. */

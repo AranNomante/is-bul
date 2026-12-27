@@ -1,3 +1,4 @@
+import { COUNTRY_NAME } from '../filter.ts';
 import { getJson } from '../http.ts';
 import { htmlToText, unique } from '../text.ts';
 import type { Company, RawJob } from '../types.ts';
@@ -17,6 +18,9 @@ interface LeverJob {
   salaryRange?: { min?: number; max?: number; currency?: string; interval?: string };
 }
 
+/** Lever's two-letter code as the name the pre-filter knows: "de" and "in" are words of other languages too. */
+const country = (code?: string): string | undefined => (/^[a-z]{2}$/i.test(code ?? '') ? COUNTRY_NAME.of((code as string).toUpperCase()) : code);
+
 // Public Postings API: https://github.com/lever/postings-api
 export async function fetchLever(c: Company): Promise<RawJob[]> {
   const host = c.region === 'eu' ? 'api.eu.lever.co' : 'api.lever.co';
@@ -28,7 +32,7 @@ export async function fetchLever(c: Company): Promise<RawJob[]> {
       externalId: `${c.token}:${j.id}`,
       company: c.name,
       title: j.text.trim(),
-      location: unique([j.categories?.location, ...(j.categories?.allLocations ?? []), j.country]).join(' / '),
+      location: unique([j.categories?.location, ...(j.categories?.allLocations ?? []), country(j.country)]).join(' / '),
       // "unspecified" says nothing: not a sign of on-site work.
       remote: j.workplaceType && j.workplaceType !== 'unspecified' ? j.workplaceType === 'remote' : null,
       url: j.hostedUrl,

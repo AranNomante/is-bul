@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { slug } from './text.ts';
+import { EMAIL, slug } from './text.ts';
 
 /** Statuses `applied` lists: applications still waiting for news. Offers and rejections are settled. */
 export const AWAITING = ['applied', 'interview'];
@@ -38,7 +38,6 @@ const FREE_MAIL = new Set([
 ]);
 // Second-level labels under a country code: acme.com.tr is one domain, not com.tr.
 const SECOND_LEVEL = new Set(['com', 'co', 'org', 'net', 'gov', 'edu', 'ac', 'gen', 'biz', 'info', 'bel', 'av', 'web', 'tv']);
-const EMAIL = /[\w.+-]+@([\w-]+(?:\.[\w-]+)+)/g;
 const LINK_HOST = /https?:\/\/([\w.-]+)/g;
 // Posting URLs whose first path segment is the company's board token, and Himalayas' company pages.
 const TOKEN_HOST = /^(?:(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io|jobs(?:\.eu)?\.lever\.co|jobs\.ashbyhq\.com)$/;

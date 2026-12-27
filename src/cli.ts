@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { agentTarget, type AiTarget, type Posting, runAgent, scoreBatch } from './ai.ts';
 import { openDb, ROOT } from './db.ts';
 import { LANES, saveEvaluations, validate, VERDICTS } from './evals.ts';
-import { refusedHosts, statusAsker } from './http.ts';
+import { mapLimit, refusedHosts, statusAsker } from './http.ts';
 import { appliedPostings } from './inbox.ts';
 import { checkMail, mailParts, readAndDelete } from './mail.ts';
 import { addEvent, KIND_STATUS, localDate, SILENT_DAYS, silentApplications, writeFollowup } from './outcome.ts';
@@ -35,8 +35,9 @@ const USAGE = `is-bul (run from the repository root)
       (age, blocked companies, AI interviews, location, lane), store new postings; then delete stored postings not yet
       acted on that the pre-filter now drops, move the untriaged ones to the lane config.json now gives them, and count
       what waits for triage per lane (--lane triages only its own), the flagged postings listed. Files in data/tmp older
-      than 30 days are deleted. A posting left out because you skipped, or were rejected for, an older one with the same
-      company and title is named with its link for 7 days after it was published.
+      than 30 days are deleted. A site that answered 403 to any command in the last 12 h is left alone, also with --force.
+      A posting left out because you skipped, or were rejected for, an older one with the same company and title is named
+      with its link for 7 days after it was published.
   node src/cli.ts websearch-save <file.json>
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
@@ -60,7 +61,8 @@ const USAGE = `is-bul (run from the repository root)
       Store evaluations: each file a JSON array, or one object. --check marks detailed checks (job-checker): a check
       replaces a triage and keeps the triage's score and verdict beside it; a triage never replaces a check.
       --out then writes the saved postings as show --out does, with the new evaluation. A file in data/tmp is then
-      deleted; its rejected evaluations stay pending.
+      deleted; its rejected evaluations stay pending. From evals-<x>.json only the postings of batch-<x>.json are
+      taken, when that file is there.
   node src/cli.ts triage [--lane core|diploma|easy] [--limit 25] [--batches 4] [--flagged] [--rescore] [--ai <platform>] [--model <model>] [--compare]
       pending, the job-triage agent and save-evals in one command, with the agent on another AI platform's API: up to
       --batches batches of --limit postings (on a local server one after another, 5 postings each). A posting without a valid
@@ -107,7 +109,7 @@ const USAGE = `is-bul (run from the repository root)
       closed or unknown with the reason. On a clear closed signal
       (HTTP 404 or 410, off the Ashby board, kariyer.net's taken-down notice, freehire's closed date) a posting not yet
       acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403, and asks a site that answered 403,
-      to it or to fetch in the last 12 h, nothing more; HN, Remotive, Remote OK and LinkedIn have no check.
+      to any command in the last 12 h, nothing more; HN, Remotive, Remote OK and LinkedIn have no check.
   node src/cli.ts stats
       Counts by source, status and lane, how detailed checks moved the triage's scores and verdicts, why postings that
       scored 70 or more were skipped, and the open postings with an outdated score: how many pending --rescore would give, how
@@ -227,19 +229,6 @@ function arg(i: number, usage: string): string {
   return v;
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
-}
-
 function readConfig(): Config {
   const configPath = join(ROOT, 'config.json');
   if (!existsSync(configPath)) fail('config.json is missing: run /profile, or copy config.example.json to config.json and fill it in');
@@ -255,6 +244,10 @@ async function fetchAll(): Promise<void> {
   let added = 0;
   const read = new Set<string>();
   await mapLimit(tasks, 6, async (t) => {
+    if (refusedHosts.has(t.host)) {
+      console.log(`${t.key}: skipped, ${t.host} answered 403 in the last ${REFUSED_HOURS} h`);
+      return;
+    }
     const last = lastRun.get(t.key) as { last_run: string } | undefined;
     if (!opts.force && last && Date.now() - Date.parse(last.last_run) < t.minHours * 3_600_000) {
       console.log(`${t.key}: skipped, asked less than its interval ago (--force to override)`);
@@ -271,12 +264,13 @@ async function fetchAll(): Promise<void> {
       const refused = e instanceof Error && e.cause === 403;
       // A refusal (a bot check, say) must not be pushed: only another failure takes the interval back.
       if (!refused) logFetch(db, t.key, last?.last_run ?? new Date(0).toISOString());
-      console.log(`${t.key}: ERROR ${e instanceof Error ? e.message : e}${refused ? `; refused, not asked again for ${t.minHours} h` : ''}`);
+      console.log(`${t.key}: ERROR ${e instanceof Error ? e.message : e}${refused ? `; refused, not asked again for ${REFUSED_HOURS} h` : ''}`);
     }
     logRefusals();
   });
   const removed = removeDropped(db, config, (id) => existsSync(outFolder(id)), read);
   await completeRecruiteeLinks();
+  logRefusals();
   reportPending(added, removed);
   cleanTemp();
 }
@@ -466,14 +460,18 @@ function saveEvals(files: string[], check: boolean): void {
   const savedIds: string[] = [];
   for (const file of files) {
     let parsed: unknown;
+    let batch: Set<string> | undefined;
+    // /scan has the agent write evals-<x>.json for the postings of batch-<x>.json.
+    const batchFile = file.replace(/evals-([^\\/]*)$/, 'batch-$1');
     try {
       parsed = JSON.parse(readFileSync(file, 'utf8'));
+      if (batchFile !== file && existsSync(batchFile)) batch = new Set((JSON.parse(readFileSync(batchFile, 'utf8')) as Posting[]).map((p) => p.id));
     } catch (e) {
       console.error(`${file}: not saved: ${e instanceof Error ? e.message : e}`);
       process.exitCode = 1;
       continue;
     }
-    const { saved, ids, errors } = saveEvaluations(db, Array.isArray(parsed) ? parsed : [parsed], check, ts);
+    const { saved, ids, errors } = saveEvaluations(db, Array.isArray(parsed) ? parsed : [parsed], check, ts, batch);
     console.log(`${file}: ${saved} evaluation(s) saved.`);
     savedIds.push(...ids);
     if (errors.length) {
@@ -759,17 +757,22 @@ function mailCheck(files: string[]): void {
 const UNSURE_PAGE = /^https:\/\/(?:jobs\.lever\.co|[^/]+\.myworkdayjobs\.com)\/|\.recruitee\.com\/o\/\d+$/;
 
 // For the whole command: `list --alive` calls `alive` more than once, and a refusal and kariyer.net's pause hold across the calls.
-// A host that answered 403 to any command in the last REFUSED_HOURS is not asked either.
-const REFUSED_HOURS = 12;
-const ask = statusAsker(undefined, new Set(
-  (db.prepare("SELECT substr(source_key, 9) AS host FROM fetch_log WHERE source_key LIKE 'refused:%' AND last_run > ?").all(new Date(Date.now() - REFUSED_HOURS * 3_600_000).toISOString()) as { host: string }[]).map((r) => r.host),
-));
+const ask = statusAsker();
 let kariyerAsked = false;
 
-/** Keeps the hosts that have answered 403 since the last call, in fetch_log as "refused:<host>". */
+// A host that answered 403 to any command in the last REFUSED_HOURS is not asked by this one (`request` in src/http.ts).
+const REFUSED_HOURS = 12;
+const savedRefusals = new Set(
+  (db.prepare("SELECT substr(source_key, 9) AS host FROM fetch_log WHERE source_key LIKE 'refused:%' AND last_run > ?").all(new Date(Date.now() - REFUSED_HOURS * 3_600_000).toISOString()) as { host: string }[]).map((r) => r.host),
+);
+for (const host of savedRefusals) refusedHosts.add(host);
+
+/** Keeps the hosts that have answered 403 since the last call, in fetch_log as "refused:<host>". One saved before keeps its time: this run did not ask it. */
 function logRefusals(): void {
-  for (const host of refusedHosts) logFetch(db, `refused:${host}`, now());
-  refusedHosts.clear();
+  for (const host of refusedHosts.difference(savedRefusals)) {
+    logFetch(db, `refused:${host}`, now());
+    savedRefusals.add(host);
+  }
 }
 
 /** One request per posting, and one to its employer's page when that is known; with several, each line starts with the posting's id. `quiet` leaves out the open ones and those of a source without a check. */
@@ -947,6 +950,7 @@ async function form(ids: string[], out = opts.out, link = opts.url, quiet = fals
         continue;
       }
     } catch (e) {
+      logRefusals();
       console.log(`${prefix}${e instanceof Error ? e.message : e}; read the form in the browser: ${formPage(url)}`);
       continue;
     }

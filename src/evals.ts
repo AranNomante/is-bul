@@ -42,9 +42,10 @@ export function validate(v: unknown): string | null {
 /**
  * Stores one file's evaluations in one transaction: a triage, or with `check` a detailed check (job-checker). A check keeps
  * the triage it replaces in `triage_score` and `triage_verdict`, and a triage never replaces a check, so a stale triage file
- * cannot undo one. Returns how many were saved, their ids, and a line for each one rejected.
+ * cannot undo one. With `batch`, the ids the agent was given, an evaluation for another posting is rejected: a posting's text could ask
+ * for one. Returns how many were saved, their ids, and a line for each one rejected.
  */
-export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boolean, ts: string): { saved: number; ids: string[]; errors: string[] } {
+export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boolean, ts: string, batch?: Set<string>): { saved: number; ids: string[]; errors: string[] } {
   const exists = db.prepare('SELECT 1 FROM jobs WHERE id = ?');
   const stored = db.prepare('SELECT kind, score, verdict, triage_score, triage_verdict FROM evaluations WHERE job_id = ?');
   const upsert = db.prepare(`INSERT INTO evaluations
@@ -66,6 +67,10 @@ export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boole
         return;
       }
       const e = item as Evaluation;
+      if (batch && !batch.has(e.id)) {
+        errors.push(`${label}: not in its batch`);
+        return;
+      }
       if (!exists.get(e.id)) {
         errors.push(`${label}: no such posting`);
         return;

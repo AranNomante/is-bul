@@ -85,6 +85,7 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
 function pasteReady(markdown: string, contact: Contact): string {
   const [first, ...last] = (contact.name ?? '').split(' ');
   const fields: [RegExp, string | undefined][] = [
+    [/(?:first|given|name) .*(?:last|family|surname)/i, contact.name],
     [/first name|given name/i, first],
     [/last name|family name|surname/i, last.join(' ')],
     [/e-?mail/i, contact.email],
@@ -92,7 +93,7 @@ function pasteReady(markdown: string, contact: Contact): string {
     [/linked ?in/i, contact.linkedin],
     [/website|portfolio|blog/i, contact.website || contact.github],
     [/github/i, contact.github],
-    [/name/i, contact.name],
+    [/\bname\b/i, contact.name],
   ];
   let heading = '';
   return markdown

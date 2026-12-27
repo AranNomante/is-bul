@@ -66,7 +66,7 @@ const LOC_REMOTE = words(String.raw`remote|remotely|distributed|wfh|work from ho
 // Without one of the open places above, these usually exclude a candidate living in Turkey:
 // other countries and regions, Lever's country codes, US states and time zones, big cities abroad.
 const LOC_CLOSED = words(
-  String.raw`us|usa|u\.s\.?|united states|canada|north america|south america|central america|americas|amer|namer|noram|latam|latin america|apac|asia|asia pacific|anz|oceania|india|australia|new zealand|brazil|mexico|argentina|chile|colombia|peru|uruguay|costa rica|japan|china|hong kong|taiwan|korea|south korea|singapore|vietnam|indonesia|malaysia|thailand|philippines|pakistan|bangladesh|sri lanka|uk|united kingdom|england|scotland|wales|ireland|germany|france|spain|netherlands|poland|portugal|italy|sweden|norway|denmark|finland|iceland|switzerland|austria|belgium|luxembourg|czechia|czech republic|slovakia|slovenia|hungary|romania|bulgaria|greece|croatia|serbia|estonia|latvia|lithuania|ukraine|cyprus|malta|russia|kazakhstan|israel|uae|dubai|qatar|saudi arabia|egypt|morocco|nigeria|kenya|ghana|south africa|gb|ca|fr|nl|pl|pt|dk|fi|ie|au|br|mx|jp|sg|ae|est|edt|pst|pdt|california|texas|florida|colorado|massachusetts|illinois|virginia|new jersey|north carolina|utah|arizona|oregon|ohio|michigan|minnesota|pennsylvania|maryland|washington|new york|nyc|san francisco|bay area|seattle|austin|boston|chicago|los angeles|denver|atlanta|miami|dallas|houston|philadelphia|portland|san diego|san jose|palo alto|mountain view|menlo park|toronto|vancouver|montreal|london|berlin|munich|hamburg|paris|amsterdam|dublin|madrid|barcelona|lisbon|warsaw|prague|stockholm|copenhagen|oslo|helsinki|zurich|vienna|brussels|bucharest|tel aviv|bangalore|bengaluru|hyderabad|pune|tokyo|seoul|sydney|melbourne|sao paulo|são paulo|mexico city|buenos aires|bogota|bogotá|cape town|lagos|nairobi|cairo`,
+  String.raw`us|usa|u\.s\.?|united states|canada|north america|south america|central america|americas|amer|namer|noram|latam|latin america|apac|asia|asia pacific|anz|oceania|india|australia|new zealand|brazil|mexico|argentina|chile|colombia|peru|uruguay|costa rica|japan|china|hong kong|taiwan|korea|south korea|singapore|vietnam|indonesia|malaysia|thailand|philippines|pakistan|bangladesh|sri lanka|uk|united kingdom|england|scotland|wales|ireland|germany|france|spain|netherlands|poland|portugal|italy|sweden|norway|denmark|finland|iceland|switzerland|austria|belgium|luxembourg|czechia|czech republic|slovakia|slovenia|hungary|romania|bulgaria|greece|croatia|serbia|estonia|latvia|lithuania|ukraine|cyprus|malta|russia|kazakhstan|israel|uae|united arab emirates|dubai|qatar|saudi arabia|egypt|morocco|nigeria|kenya|ghana|south africa|gb|ca|fr|nl|pl|pt|dk|fi|ie|au|br|mx|jp|sg|ae|est|edt|pst|pdt|california|texas|florida|colorado|massachusetts|illinois|virginia|new jersey|north carolina|utah|arizona|oregon|ohio|michigan|minnesota|pennsylvania|maryland|washington|new york|nyc|san francisco|bay area|seattle|austin|boston|chicago|los angeles|denver|atlanta|miami|dallas|houston|philadelphia|portland|san diego|san jose|palo alto|mountain view|menlo park|toronto|vancouver|montreal|london|berlin|munich|hamburg|paris|amsterdam|dublin|madrid|barcelona|lisbon|warsaw|prague|stockholm|copenhagen|oslo|helsinki|zurich|vienna|brussels|bucharest|tel aviv|bangalore|bengaluru|hyderabad|pune|tokyo|seoul|sydney|melbourne|sao paulo|são paulo|mexico city|buenos aires|bogota|bogotá|cape town|lagos|nairobi|cairo`,
 );
 // "City, ST" addresses in the US.
 const US_STATE_CODE = /,\s*(?:al|ak|az|ca|co|ct|dc|fl|ga|il|ma|md|mi|mn|nc|nj|ny|oh|pa|tx|ut|va|wa)(?![\p{L}\p{N}])/u;
@@ -92,7 +92,7 @@ const TR_CITY = words(TR_CITIES);
 const OPEN_TO_MANY = /;\s*(?:open to turkey|freehire's guess: turkey) and \d+ other countries/;
 // The same for a posting it reads as open in a few countries, none of them Turkey ("freehire's guess: DE, AT only").
 const OPEN_ELSEWHERE = /;\s*freehire's guess: ([a-z]{2}(?:, [a-z]{2})*) only/;
-const COUNTRY_NAME = new Intl.DisplayNames(['en'], { type: 'region' });
+export const COUNTRY_NAME = new Intl.DisplayNames(['en'], { type: 'region' });
 
 /**
  * An on-site or hybrid posting in a Turkish city that is not on `onsiteCities` (config.json): the source's remote flag says
@@ -125,17 +125,18 @@ export function isStale(postedAt: string | null, now = Date.now(), maxDays = MAX
   return Number.isFinite(t) && now - t > maxDays * 86_400_000;
 }
 
-// What may follow a blocked name in the company field: legal forms and brand suffixes ("Mercor, Inc.", "Outlier AI", "Turing.com").
-const COMPANY_TAIL = String.raw`(?:[\s,]+(?:inc|llc|ltd|limited|gmbh|corp|corporation|co|ai|hq)\.?|\.(?:ai|com|io))*`;
+// What may follow a blocked name in the company field: legal forms and brand suffixes ("Mercor, Inc.", "Outlier AI", "Turing.com",
+// "Acme Yazılım Anonim Şirketi").
+const COMPANY_TAIL = String.raw`(?:[\s,]+(?:inc|llc|ltd|limited|gmbh|corp|corporation|co|ai|hq)\.?|[\s,]+(?:(?:yazilim|teknoloji|bilişim)\p{L}* )*(?:(?:anonim|limited) şirketi|a\.?ş\.?|ltd\.? ?şti\.?)|\.(?:ai|com|io))*`;
 // The end of the company name: the end of the field, or a separator before more text, as in an HN post's first line
-// ("Tether / Holepunch – Senior Node.js Engineer – Remote"); a plain space is not one ("Prolific Machines").
-const COMPANY_END = String.raw`(?:$|\s*[|/–—(]|\s+-\s)`;
+// ("Acme / Globex – Senior Node.js Engineer – Remote") or a board's name ("Acme_Managed_Posts"); a plain space is not one ("Prolific Machines").
+const COMPANY_END = String.raw`(?:$|\s*[|/–—(_]|\s+-\s)`;
 // Top-level domains of a company's own site; "turing" in turing.ac.uk (a research institute) is not Turing.
 const SITE_TLD = String.raw`(?:com|io|ai|co|net|org|app|dev|tech)`;
 
 /**
  * A company on `blockedCompanies`: the whole company name, give or take a legal form ("Prolific Machines" and
- * "The Alan Turing Institute" are other companies) and up to a separator ("Tether / Holepunch – ..."), or the posting's
+ * "The Alan Turing Institute" are other companies) and up to a separator ("Acme / Globex – ..."), or the posting's
  * URL host: the name as the label before a site TLD (`work.mercor.com` for Mercor) or the whole domain (`lemon.io` for
  * Lemon.io), so "Appen" does not catch happening.com.
  */
@@ -177,6 +178,8 @@ const FOREIGN_PERMIT = new RegExp(words(
 // "Based in Poland, Romania or Turkey": the same sentence lists Turkey too. "We cannot hire in Turkey" and "our Turkey team" are no
 // list items, and the full stop of "U.K." ends no sentence.
 const OR_TURKEY = /^(?:(?!(?<!\.[a-z])[.;?!] ).)*(?:[,\/&]|(?<!\p{L})(?:or|and)(?: (?:anywhere )?(?:in|from))?)\s*(?:turkey|türkiye|turkiye)(?![\p{L}-])/u;
+// "EU work permit not required", "a US visa isn't needed".
+const NOT_NEEDED = /^(?: is| are|:)?(?: not|n['’]t) (?:required|needed|necessary)/;
 const NEGATED = /(?:\b(?:no|not|without)|n['’]t)\b[^.;?!]{0,25}$/;
 
 /** Whether a posting or a form question asks for the right to work, residence or citizenship in a country other than Turkey. */
@@ -188,7 +191,7 @@ export function needsForeignPermit(text: string): boolean {
     const end = m.index + m[0].length;
     // A "no" holds for the rest of its sentence: "no US work permit or EU citizenship needed".
     if (NEGATED.test(t.slice(0, m.index)) || (waived >= 0 && !/[.;?!] /.test(t.slice(waived, m.index)))) waived = end;
-    else if (!OR_TURKEY.test(t.slice(end))) return true;
+    else if (!OR_TURKEY.test(t.slice(end)) && !NOT_NEEDED.test(t.slice(end))) return true;
   }
   return false;
 }

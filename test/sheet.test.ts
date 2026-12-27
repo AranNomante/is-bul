@@ -167,6 +167,19 @@ test('a PDF or email older than its Markdown is not offered to send', () => {
   });
 });
 
+test('formAnswers takes a contact detail only for the question that asks for it', () => {
+  const part = (heading: string) => `### ${heading} (required)\nfrom config.json contact\n\n`;
+  const form = ['Add your Telegram nickname', 'First and last name', 'Your full legal name, as in your passport', 'Preferred first name to use'].map(part).join('');
+  assert.deepEqual(formAnswers(form, { name: 'Ada Lovelace' }).answers, [
+    ['First and last name', 'Ada Lovelace'],
+    ['Your full legal name, as in your passport', 'Ada Lovelace'],
+    ['Preferred first name to use', 'Ada'],
+  ]);
+  withFolder('ashby_acme_1', { 'form.md': form }, (folder) => {
+    assert.ok(sheetFiles(folder, 'out/ashby_acme_1', job, { name: 'Ada Lovelace' }).brief.includes('NO ANSWER YET: Add your Telegram nickname (required)'));
+  });
+});
+
 test('formAnswers keeps a question about privacy and an answer with a line that starts with #, and leaves out consents', () => {
   const part = (heading: string, answer: string) => `### ${heading} (required)\n${answer}\n\n`;
   const form = ['Privacy', 'Privacy policy', 'Privacy acknowledgement', 'Data processing consent'].map((h) => part(h, 'Yes')).join('') + part('Your experience with data privacy rules', 'Deletion jobs.') + part('Why Acme?', 'Two reasons:\n#1 the product\n#2 the team');

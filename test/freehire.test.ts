@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { keepLocation } from '../src/filter.ts';
+import { refusedHosts } from '../src/http.ts';
 import { boardPage, fetchFreehire, morePages, toRawJob } from '../src/sources/freehire.ts';
 import { fetchHimalayas } from '../src/sources/himalayas.ts';
 import type { Config } from '../src/types.ts';
@@ -9,6 +10,7 @@ import { aliveRequest, judgeAlive } from '../src/sources/alive.ts';
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  refusedHosts.clear();
 });
 
 test('a freehire posting in Turkey keeps its city and falls back to the freehire page', () => {
@@ -65,6 +67,8 @@ test("a freehire posting carries its employer's page and the form's length besid
   assert.equal(job.url, 'https://freehire.me/jobs/x');
   assert.equal(job.applyUrl, 'https://job-boards.greenhouse.io/acme/jobs/1');
   assert.equal(job.applyQuestions, 0);
+  const { title, company } = toRawJob({ public_slug: 'x', title: ' Tools &amp; Data Engineer', company: 'Acme ' });
+  assert.deepEqual([title, company], ['Tools & Data Engineer', 'Acme']);
   assert.equal(toRawJob({ public_slug: 'y', title: 'Data Engineer', company: 'Acme', source: 'linkedin', external_id: '1' }).applyUrl, null);
 });
 
@@ -122,6 +126,7 @@ test('freehire and Himalayas keep the postings read before a request failed, and
   let n = 0;
   const answer = (failAt: number, body: () => unknown) => {
     n = 0;
+    refusedHosts.clear();
     globalThis.fetch = (async () => (++n >= failAt ? new Response('', { status: 403 }) : Response.json(body()))) as typeof fetch;
   };
   const config = { freehireSearches: ['a', 'b', 'c'], himalayasQueries: ['a', 'b', 'c'] } as Config;

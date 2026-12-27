@@ -58,6 +58,33 @@ test('fetch does not ask a source again within its interval after a 403', () => 
   assert.doesNotMatch(again, /REQUEST/, 'and its new refusal holds for the next command');
 });
 
+test('fetch leaves a site alone that refused another command, --force or not, and keeps its interval', () => {
+  const stub = join(dir, 'refuse.mjs');
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  const held = new Date(Date.now() - 11 * 3_600_000).toISOString();
+  d.prepare("INSERT INTO fetch_log (source_key, last_run) VALUES ('refused:www.kariyer.net', ?)").run(held);
+  const out = cli(['fetch', '--only', 'kariyer', '--force'], ['--import', pathToFileURL(stub).href]).out;
+  const log = d.prepare("SELECT source_key, last_run FROM fetch_log WHERE source_key = 'kariyer' OR source_key LIKE 'refused:%'").all().map((r) => ({ ...r }));
+  d.exec("DELETE FROM fetch_log WHERE source_key LIKE 'refused:%'");
+  d.close();
+  assert.doesNotMatch(out, /REQUEST/);
+  assert.match(out, /kariyer: skipped, www\.kariyer\.net answered 403 in the last 12 h/);
+  // The refusal's own time stays, or a host asked often would never be asked again.
+  assert.deepEqual(log, [{ source_key: 'refused:www.kariyer.net', last_run: held }]);
+});
+
+test('form keeps a refusal for the commands after it', () => {
+  const stub = join(dir, 'refuse.mjs');
+  const run = () => cli(['form', 'greenhouse:acme:1'], ['--import', pathToFileURL(stub).href]).out;
+  const [first, second] = [run(), run()];
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  d.exec("DELETE FROM fetch_log WHERE source_key LIKE 'refused:%'");
+  d.close();
+  assert.match(first, /REQUEST/);
+  assert.doesNotMatch(second, /REQUEST/);
+  assert.match(second, /HTTP 403 .*read the form in the browser/);
+});
+
 test('list --alive leaves a site alone that refused only a part of the fetch', () => {
   const stub = join(dir, 'partly.mjs');
   writeFileSync(stub, `let n = 0;
@@ -140,6 +167,18 @@ test('save-evals deletes a file in data/tmp after saving it, also with a rejecte
   }
   assert.equal(existsSync(join(dir, 'data', 'tmp', 'evals-1.json')), false);
   assert.equal(existsSync(join(dir, 'mine.json')), true);
+});
+
+test('save-evals takes from evals-<x>.json only the postings of batch-<x>.json', () => {
+  const evaluation = (n: number) => ({
+    id: `greenhouse:acme:${n}`, lane: 'core', score: 70, remote: 'eligible', remoteEvidence: '', verdict: 'apply', summary: 's',
+    requirements: [{ req: 'x', status: 'met', critical: false, note: '' }],
+  });
+  writeFileSync(join(dir, 'data', 'tmp', 'batch-all-1.json'), JSON.stringify([{ id: 'greenhouse:acme:1' }]));
+  writeFileSync(join(dir, 'data', 'tmp', 'evals-all-1.json'), JSON.stringify([evaluation(1), evaluation(2)]));
+  const { out, err } = cli(['save-evals', 'data/tmp/evals-all-1.json']);
+  assert.match(out, /1 evaluation\(s\) saved/);
+  assert.match(err, /#1 greenhouse:acme:2: not in its batch/);
 });
 
 test('pdf --sheet names no file to upload when the PDF could not be made', { skip: !(findPandoc() && findBrowser()) && 'no pandoc or browser' }, () => {

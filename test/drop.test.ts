@@ -52,14 +52,14 @@ test('hasAiInterview finds AI-interview screening in the description', () => {
 });
 
 test('isBlocked takes a blocked name that starts an HN first line up to a separator', () => {
-  const blocked = ['Tether', 'Prolific'];
+  const blocked = ['Acme', 'Prolific'];
   const hn = (company: string) => ({ company, url: 'https://news.ycombinator.com/item?id=1' });
-  assert.equal(isBlocked(hn('Tether / Holepunch – Senior Node.js Engineer – 100% Remote Worldwide'), blocked), true);
-  assert.equal(isBlocked(hn('Tether | Backend Engineer | Remote'), blocked), true);
-  assert.equal(isBlocked(hn('Tether (Holepunch) - Engineer'), blocked), true);
-  assert.equal(isBlocked(hn('Tether - Engineer - Remote'), blocked), true);
+  assert.equal(isBlocked(hn('Acme / Globex – Senior Node.js Engineer – 100% Remote Worldwide'), blocked), true);
+  assert.equal(isBlocked(hn('Acme | Backend Engineer | Remote'), blocked), true);
+  assert.equal(isBlocked(hn('Acme (Globex) - Engineer'), blocked), true);
+  assert.equal(isBlocked(hn('Acme - Engineer - Remote'), blocked), true);
   assert.equal(isBlocked(hn('Prolific Machines | Engineer'), blocked), false);
-  assert.equal(isBlocked(hn('Tethering Labs / Engineer'), blocked), false);
+  assert.equal(isBlocked(hn('Acmeon Labs / Engineer'), blocked), false);
 });
 
 test('inBlockedCountry matches country names and aliases in the location as whole words', () => {
