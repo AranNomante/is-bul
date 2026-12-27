@@ -38,13 +38,15 @@ const USAGE = `is-bul (run from the repository root)
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
       A file in data/tmp is then deleted.
-  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--batches 1] [--chars 3500] [--flagged] [--out <file>]
+  node src/cli.ts pending [--lane core|diploma|easy] [--limit 10] [--offset 0] [--batches 1] [--chars 3500] [--flagged] [--rescore] [--out <file>]
       Untriaged postings as JSON, most relevant first, a direct application link counting like one keyword in the title, a
       posting of the last week like one more and one of the last 3 days like two;
       flagged postings only with --flagged, after the owner allows it.
       A description over --chars loses its boilerplate lines first, then keeps its opening and the later lines that name
       requirements, location or pay; "[...]" marks a gap. --batches N writes up to N files of --limit postings each, to
       --out with {n} for the batch number (data/tmp/batch-{n}.json), and no file for an empty batch.
+      --rescore gives the evaluated and saved postings scored before profile/profile.md or tercihler.md last changed instead,
+      best score first (with --flagged, the flagged ones before the rest); each keeps its evaluation until save-evals replaces it. One with a detailed check is left out: check it again.
   node src/cli.ts show <id|url> [<id|url>...] [--out <file>] [--alive] [--fit [--from out/general]]
       Postings with their evaluation and flags, as JSON. For several, --out names the files with {id} for the posting id,
       ":" written as "_" (data/tmp/apply-{id}.json). --alive then runs alive on them, in the same call. --fit adds cvFit:
@@ -56,7 +58,7 @@ const USAGE = `is-bul (run from the repository root)
       replaces a triage and keeps the triage's score and verdict beside it; a triage never replaces a check.
       --out then writes the saved postings as show --out does, with the new evaluation. A file in data/tmp is then
       deleted; its rejected evaluations stay pending.
-  node src/cli.ts triage [--lane core|diploma|easy] [--limit 25] [--batches 4] [--flagged] [--ai <platform>] [--model <model>] [--compare]
+  node src/cli.ts triage [--lane core|diploma|easy] [--limit 25] [--batches 4] [--flagged] [--rescore] [--ai <platform>] [--model <model>] [--compare]
       pending, the job-triage agent and save-evals in one command, with the agent on another AI platform's API: up to
       --batches batches of --limit postings (on a local server one after another, 5 postings each). A posting without a valid
       evaluation stays pending. --compare instead scores the postings that have a detailed check, saves nothing, and prints how
@@ -101,8 +103,9 @@ const USAGE = `is-bul (run from the repository root)
       acted on becomes closed. Retries a 429 or 5xx with backoff, never a 403, and asks a site that answered 403
       nothing more; HN, Remotive, Remote OK and LinkedIn have no check.
   node src/cli.ts stats
-      Counts by source, status and lane, how detailed checks moved the triage's scores and verdicts, and why postings that
-      scored 70 or more were skipped.
+      Counts by source, status and lane, how detailed checks moved the triage's scores and verdicts, why postings that
+      scored 70 or more were skipped, and the open postings with an outdated score: how many pending --rescore would give, how
+      many more with --flagged, and the ids of those with a detailed check.
   node src/cli.ts report [--out <file>]
       One offline HTML page from the database, read-only: funnel by status, what came of the applications (by posting age when
       sent, source, general or tailored CV, eligibility, score and lane), postings by source and lane, score histogram,
@@ -168,6 +171,7 @@ const { values: opts, positionals: args } = parseArgs({
     json: { type: 'boolean' },
     note: { type: 'string' },
     flagged: { type: 'boolean' },
+    rescore: { type: 'boolean' },
     fit: { type: 'boolean' },
     silent: { type: 'boolean' },
     'set-status': { type: 'boolean' },
@@ -355,15 +359,25 @@ function triageRows(rest: string, ...params: (string | number | null)[]): Postin
   return rows;
 }
 
-const WAITING = `e.job_id IS NULL AND j.status = 'new' AND (?1 IS NULL OR j.lane_hint = ?1) AND (?2 OR j.flags = '')`;
+/** SQL: open postings scored before the profile or the preferences last changed. An evaluation saved since then takes its posting off the list. */
+function outdatedScore(): string {
+  const changed = ['profile/profile.md', 'tercihler.md'].map((f) => statSync(join(ROOT, f), { throwIfNoEntry: false })?.mtimeMs ?? 0);
+  return `j.status IN ('evaluated', 'saved') AND e.evaluated_at < '${new Date(Math.max(...changed)).toISOString()}'`;
+}
+
+/** SQL: what `pending` and `triage` take. A triage never replaces a detailed check, so --rescore leaves those out. */
+function waitingWhere(): string {
+  const which = opts.rescore ? `${outdatedScore()} AND e.kind IS NOT 'check'` : `e.job_id IS NULL AND j.status = 'new'`;
+  return `${which} AND (?1 IS NULL OR j.lane_hint = ?1) AND (?2 OR j.flags = '')`;
+}
 
 /**
- * Untriaged postings, best first. A direct link counts like one keyword in the title: the owner can apply to those without looking
+ * Untriaged postings, best first (with --rescore, by the old score, after the flagged ones the owner allowed, so a limit does not cut those off). A direct link counts like one keyword in the title: the owner can apply to those without looking
  * for the form. Fresh ones go first too (`FRESH_POINTS`), so a round's limit is not spent on postings that are nearly filled.
  */
 function waitingRows(limit: number, offset: number): Posting[] {
   return triageRows(
-    `WHERE ${WAITING} ORDER BY j.relevance + 3 * ${DIRECT} + ${FRESH_POINTS} DESC, j.first_seen DESC LIMIT ?3 OFFSET ?4`,
+    `WHERE ${waitingWhere()} ORDER BY ${opts.rescore ? "(j.flags != '') DESC, e.score DESC, " : ''}j.relevance + 3 * ${DIRECT} + ${FRESH_POINTS} DESC, j.first_seen DESC LIMIT ?3 OFFSET ?4`,
     opts.lane ?? null,
     opts.flagged ? 1 : 0,
     limit,
@@ -505,7 +519,7 @@ async function triage(): Promise<void> {
   }
   const verdicts = VERDICTS.map((v) => `${[...scored.values()].filter((e) => e.verdict === v).length} ${v}`).join(', ');
   const waiting = db
-    .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE ${WAITING}`)
+    .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN evaluations e ON e.job_id = j.id WHERE ${waitingWhere()}`)
     .get(opts.lane ?? null, opts.flagged ? 1 : 0);
   console.log(`\n${scored.size} scored: ${verdicts}; ${waiting?.n} still waiting${opts.lane ? ` in ${opts.lane}` : ''}. The best: node src/cli.ts list --days 1 --min 60 --table`);
 }
@@ -762,6 +776,8 @@ function stats(): void {
     const why = [...notes.matchAll(/^\S+ skipped: ([^:\n]+)/gm)].at(-1)?.[1]?.trim().toLowerCase() ?? 'not recorded';
     skipReasons[why] = (skipReasons[why] ?? 0) + 1;
   }
+  const outdated = q(`SELECT j.id, j.flags, e.kind, e.score FROM jobs j JOIN evaluations e ON e.job_id = j.id WHERE ${outdatedScore()} ORDER BY e.score DESC`) as { id: string; flags: string; kind: string | null; score: number }[];
+  const triaged = outdated.filter((r) => r.kind !== 'check' && !r.flags);
   console.log(
     JSON.stringify(
       {
@@ -777,6 +793,13 @@ function stats(): void {
             FROM evaluations WHERE kind = 'check' AND triage_score IS NOT NULL`)
           .get(),
         skipReasons,
+        // Open postings scored before the profile or the preferences changed: `pending --rescore` gives the triaged ones, and with --flagged the flagged ones too.
+        rescorable: {
+          triaged: triaged.length,
+          goodFit: triaged.filter((r) => r.score >= GOOD_FIT_SCORE).length,
+          flagged: outdated.filter((r) => r.kind !== 'check' && r.flags).length,
+          checked: outdated.filter((r) => r.kind === 'check').map((r) => r.id),
+        },
       },
       null,
       2,

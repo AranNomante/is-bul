@@ -148,6 +148,50 @@ test('stats counts why strong postings were skipped, by the reason before the co
   assert.deepEqual(JSON.parse(cli(['stats']).out).skipReasons, { pay: 2, 'not recorded': 1 });
 });
 
+test('pending --rescore gives open postings scored before the profile changed, best first, until they are scored again', () => {
+  const d = openDb(join(dir, 'data', 'isbul.db'));
+  const evaluate = d.prepare(`INSERT INTO evaluations (job_id, lane, score, remote, remote_evidence, requirements, verdict, summary, evaluated_at, kind)
+    VALUES (?, 'core', ?, 'eligible', '', '[]', 'maybe', 'x', ?, ?)`);
+  const add = (n: number, status: string, score: number, at: string, kind: string | null) => {
+    insertInto(d, n);
+    d.prepare('UPDATE jobs SET status = ? WHERE id = ?').run(status, `greenhouse:acme:${n}`);
+    evaluate.run(`greenhouse:acme:${n}`, score, at, kind);
+  };
+  const [before, since] = ['2026-12-10T00:00:00.000Z', '2026-12-20T00:00:00.000Z'];
+  add(81, 'evaluated', 40, before, 'triage');
+  add(82, 'saved', 70, before, null);
+  add(83, 'evaluated', 80, before, 'check');
+  add(84, 'applied', 90, before, 'triage');
+  add(85, 'evaluated', 60, since, 'triage');
+  add(86, 'evaluated', 55, before, 'triage');
+  d.exec("UPDATE jobs SET flags = 'invisible-text: 4 removed' WHERE id = 'greenhouse:acme:86'");
+  d.close();
+  const ids = (...more: string[]) => (JSON.parse(cli(['pending', '--rescore', ...more]).out) as { id: string }[]).map((p) => p.id);
+  assert.deepEqual(ids(), [], 'no profile, nothing outdated');
+
+  const profile = join(dir, 'profile', 'profile.md');
+  mkdirSync(join(dir, 'profile'));
+  writeFileSync(profile, '# Ada');
+  utimesSync(profile, new Date('2026-12-15'), new Date('2026-12-15'));
+  assert.deepEqual(ids(), ['greenhouse:acme:82', 'greenhouse:acme:81']);
+  assert.deepEqual(ids('--flagged'), ['greenhouse:acme:86', 'greenhouse:acme:82', 'greenhouse:acme:81'], 'flagged ones first, once allowed');
+  assert.deepEqual(JSON.parse(cli(['stats']).out).rescorable, { triaged: 2, goodFit: 1, flagged: 1, checked: ['greenhouse:acme:83'] });
+
+  const evals = join(dir, 'data', 'tmp', 'evals-rescore-1.json');
+  const requirements = [{ req: 'Node', status: 'met', critical: true, note: '' }];
+  writeFileSync(evals, JSON.stringify([{ id: 'greenhouse:acme:82', lane: 'core', score: 75, remote: 'eligible', remoteEvidence: '', requirements, verdict: 'apply', summary: 'x' }]));
+  assert.equal(cli(['save-evals', evals]).status, 0);
+  assert.deepEqual(ids(), ['greenhouse:acme:81']);
+
+  const preferences = join(dir, 'tercihler.md');
+  writeFileSync(preferences, '- Remote only');
+  utimesSync(preferences, new Date('2026-12-21'), new Date('2026-12-21'));
+  assert.deepEqual(ids(), ['greenhouse:acme:85', 'greenhouse:acme:81'], 'changed preferences count too');
+  const after = openDb(join(dir, 'data', 'isbul.db'));
+  assert.equal(after.prepare('SELECT status FROM jobs WHERE id = ?').get('greenhouse:acme:82')?.status, 'saved');
+  after.close();
+});
+
 test('status keeps the date a posting was first marked applied', () => {
   const d = openDb(join(dir, 'data', 'isbul.db'));
   insertInto(d, 41);

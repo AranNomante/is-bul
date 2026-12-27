@@ -92,7 +92,7 @@ export function histogram(scores: number[]): number[] {
   return buckets;
 }
 
-/** Evaluations per week with their average score, oldest week first; rows with no usable date are left out. */
+/** Evaluations per week with their average score, by the date of the last scoring, oldest week first; rows with no usable date are left out. */
 export function byWeek(rows: { evaluatedAt: string; score: number }[]): WeekRow[] {
   const weeks = new Map<string, { n: number; sum: number }>();
   for (const r of rows) {
@@ -244,8 +244,8 @@ function weekChart(weeks: WeekRow[]): string {
     <text x="${pad.l - 6}" y="${pad.t + 8}" text-anchor="end" class="tick">${maxN}</text><text x="${pad.l - 6}" y="${pad.t + ih}" text-anchor="end" class="tick">0</text>
     <text x="${W - pad.r + 6}" y="${pad.t + 8}" class="tick">100</text><text x="${W - pad.r + 6}" y="${pad.t + ih}" class="tick">0</text>`;
   const table = weeks.map((w) => `<tr><td>${escapeHtml(w.week)}</td><td>${w.n}</td><td>${w.avgScore}</td></tr>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Evaluations per week and average score per week">${axes}${rects}<polyline points="${line}" class="line"/>${dots}${labels}</svg>
-    <p class="legend"><span class="key bar"></span>evaluations per week (left axis) <span class="key line"></span>average score (right axis, 0-100). Weeks start on Monday.</p>
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Postings by the week they were last scored, and their average score">${axes}${rects}<polyline points="${line}" class="line"/>${dots}${labels}</svg>
+    <p class="legend"><span class="key bar"></span>postings by the week they were last scored (left axis) <span class="key line"></span>average score (right axis, 0-100). Weeks start on Monday.</p>
     <table><thead><tr><th>Week of</th><th>Evaluations</th><th>Average score</th></tr></thead><tbody>${table}</tbody></table>`;
 }
 
