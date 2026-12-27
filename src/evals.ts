@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { transaction } from './transaction.ts';
 
 export const LANES = ['core', 'diploma', 'easy'];
 const REMOTE = ['eligible', 'not_eligible', 'unclear', 'onsite_tr', 'onsite_abroad'];
@@ -56,8 +57,7 @@ export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boole
   const markEvaluated = db.prepare(`UPDATE jobs SET status = 'evaluated' WHERE id = ? AND status = 'new'`);
   const errors: string[] = [];
   const ids: string[] = [];
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  transaction(db, () => {
     items.forEach((item, i) => {
       const problem = validate(item);
       const label = `#${i} ${typeof (item as { id?: unknown })?.id === 'string' ? (item as { id: string }).id : ''}`;
@@ -101,10 +101,6 @@ export function saveEvaluations(db: DatabaseSync, items: unknown[], check: boole
       markEvaluated.run(e.id);
       ids.push(e.id);
     });
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
   return { saved: ids.length, ids, errors };
 }

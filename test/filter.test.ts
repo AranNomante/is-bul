@@ -162,3 +162,8 @@ test('screen names why a posting is left out', () => {
   assert.deepEqual(screen(job({ location: 'Adana, İş Yerinde', remote: false }), config), { skip: 'location' });
   assert.ok('lane' in screen(job({ location: 'Adana, İş Yerinde', remote: false }), { ...config, homeCity: 'Adana' }));
 });
+
+test('a title in Turkish capitals reads like the same title in lowercase', () => {
+  for (const [title, lane] of [['YAZILIM UZMANI', 'core'], ['IT UZMANI', 'diploma'], ['ÇAĞRI MERKEZİ', 'easy']]) assert.equal(laneHint(title as string, config), lane, title);
+  assert.equal(needsOtherLanguage('FRANSIZCA MÜŞTERİ TEMSİLCİSİ', ['turkish', 'english']), true);
+});

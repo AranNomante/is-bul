@@ -32,7 +32,8 @@ const USAGE = `is-bul (run from the repository root)
       (age, blocked companies, AI interviews, location, lane), store new postings; then delete stored postings not yet
       acted on that the pre-filter now drops, move the untriaged ones to the lane config.json now gives them, and count
       what waits for triage per lane (--lane triages only its own), the flagged postings listed. Files in data/tmp older
-      than 30 days are deleted.
+      than 30 days are deleted. A posting left out because you skipped, or were rejected for, an older one with the same
+      company and title is named with its link for 7 days after it was published.
   node src/cli.ts websearch-save <file.json>
       Store the web-posting-search agent's results (source websearch) through the same check, pre-filter and dedupe:
       only single postings on an ATS host or a company's own career page; LinkedIn, Indeed and Glassdoor are rejected.
@@ -77,7 +78,7 @@ const USAGE = `is-bul (run from the repository root)
       reason in a word or two ("pay", "stack: Java"): stats counts them for the postings that scored 70 or more.
   node src/cli.ts outcome <id> <kind> [date] [notes...] [--set-status]
       Record what came of an application. Kind: reply|rejection|interview|offer|followup_sent|other; date YYYY-MM-DD,
-      default today. The status is kept unless --set-status (rejection, offer and interview only) sets the matching one.
+      default today, in the future for an interview only. The status is kept unless --set-status (rejection, offer and interview only) sets the matching one.
   node src/cli.ts outcome <id>
       A posting's recorded events, oldest first.
   node src/cli.ts outcome --silent [days]
@@ -120,7 +121,8 @@ const USAGE = `is-bul (run from the repository root)
       or for a work permit or residence abroad is named first.
   node src/cli.ts use-general <id> [<id>...] [--from out/general] [--force]
       Copies the general CV's cv.md and its ready form answers, answers.md (both from /cv), into each posting's out/<id>/
-      folder, for an application without a tailored CV; an existing cv.md is kept unless --force.
+      folder, for an application without a tailored CV; an existing cv.md is kept unless --force,
+      which also deletes the notes.md written for it.
   node src/cli.ts cv-text [--out data/tmp/cv.txt]
       The CV PDF named on profile/profile.md's "Source CV:" line, as text (pdftotext -layout), for cv-tailor.
   node src/cli.ts pdf <id|folder> [<id|folder>...] [--sheet]
@@ -897,6 +899,8 @@ function useGeneral(ids: string[]): void {
     // Written, not copied: a copy keeps the old date, and a PDF of the CV it replaces would look newer (outdated in src/pdf.ts).
     writeFileSync(target, readFileSync(source));
     if (existsSync(answers)) copyFileSync(answers, join(folder, 'answers.md'));
+    // Its checks are for the tailored CV just replaced, and `cvKind` would still call the folder tailored.
+    if (opts.force) rmSync(join(folder, 'notes.md'), { force: true });
     console.log(`${id}: general CV -> ${relative(ROOT, target).replaceAll('\\', '/')}`);
   }
 }

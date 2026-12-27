@@ -64,7 +64,8 @@ export interface Config {
   blockedCountries?: BlockedCountry[];
   /**
    * Turkish cities where the owner takes on-site or hybrid work, lowercase ("izmir"). A posting the source marks on-site or
-   * hybrid (or whose location says so) in another Turkish city is never stored. Left out: every on-site posting is kept;
+   * hybrid (or whose location says so) in another Turkish city is never stored. Left out: none is dropped for being on-site,
+   * but a city that is neither `homeCity` nor one of `TR_CITIES` (src/filter.ts) is out of reach unless named here;
    * an empty list: none that names a Turkish city. On-site work abroad is not affected. `/profile` sets it from `tercihler.md`.
    */
   onsiteCities?: string[];

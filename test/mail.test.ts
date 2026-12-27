@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkMail, mailParts, hiddenParts, linkMismatches, plainOnly, readAndDelete, visibleText } from '../src/mail.ts';
+import { hiddenParts } from '../src/html.ts';
+import { checkMail, mailParts, linkMismatches, plainOnly, readAndDelete, visibleText } from '../src/mail.ts';
 
 // An ordinary reply as Outlook sends it: a separator line and a quoted header, nothing hidden.
 const CLEAN_HTML = `<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>

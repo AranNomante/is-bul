@@ -5,9 +5,6 @@ import { baseDomain } from './inbox.ts';
 import { ATTRS, attribute, attributes, blankComments, decodeEntities, escapeTail, hiddenParts, htmlText, OPEN_TAG, RAW_TEXT, stripHidden } from './html.ts';
 import { norm } from './text.ts';
 
-export type { Hidden } from './html.ts';
-export { hiddenParts };
-
 /**
  * The check an employer's mail gets before `/reply` drafts an answer to it, or `/inbox` reads it in full: what the owner
  * cannot see but a model reads (hidden HTML, comments, text in the markup itself, a plain-text part that differs from the
@@ -22,12 +19,9 @@ export interface MailCheck {
   linkHosts: string[];
 }
 
-/** A mail's HTML as plain text. Unlike `htmlToText`, `&lt;name@host&gt;` stays text: mail is never entity-escaped HTML. */
-const mailText = htmlText;
-
-/** The HTML as its reader sees it: hidden elements and comments taken out. */
+/** The HTML as its reader sees it: hidden elements and comments taken out. Unlike `htmlToText`, `&lt;name@host&gt;` stays text: mail is never entity-escaped HTML. */
 export function visibleText(html: string): string {
-  return mailText(stripHidden(html));
+  return htmlText(stripHidden(html));
 }
 
 // Declarations and processing instructions, which a page keeps out of sight like comments: <!DOCTYPE …>, <! …>, <?xml …>.
@@ -100,7 +94,7 @@ export function linkMismatches(html: string): string[] {
   for (const m of blankComments(html).matchAll(LINK)) {
     const target = linkTarget(attribute(m[1] as string, 'href') ?? '');
     if (!target) continue;
-    const text = mailText(m[2] as string).trim();
+    const text = htmlText(m[2] as string).trim();
     const shown = (text.match(EMAIL_TEXT) ?? text.match(URL_TEXT))?.[1];
     if (!shown || baseDomain(shown) === baseDomain(target.host)) continue;
     out.push(`link text "${text}" ${target.mail ? 'writes to' : 'opens'} ${target.host}`);

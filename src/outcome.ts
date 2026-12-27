@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { fillContact } from './pdf.ts';
+import { transaction } from './transaction.ts';
 import type { Contact } from './types.ts';
 
 /** What `outcome` records about an application. `jobs.status` stays the summary; an event does not replace it. */
@@ -27,6 +28,8 @@ export function isIsoDate(s: string): boolean {
 export function eventProblem(kind: string, date: string, setStatus = false): string | null {
   if (!EVENT_KINDS.includes(kind)) return `Kind must be one of ${EVENT_KINDS.join('|')}`;
   if (!isIsoDate(date)) return `Date must be a real date written YYYY-MM-DD, got "${date}"`;
+  // An interview may be recorded under the day it will take place.
+  if (kind !== 'interview' && date > localDate()) return `Date must not be in the future, got "${date}"`;
   if (setStatus && !KIND_STATUS[kind]) return `--set-status works only with ${Object.keys(KIND_STATUS).join(', ')}`;
   return null;
 }
@@ -45,15 +48,10 @@ export function addEvent(
   const job = db.prepare('SELECT company, title, status FROM jobs WHERE id = ?').get(jobId) as { company: string; title: string; status: string } | undefined;
   if (!job) throw new Error(`No posting with id ${jobId}`);
   const after = setStatus ? (KIND_STATUS[kind] as string) : job.status;
-  db.exec('BEGIN');
-  try {
+  transaction(db, () => {
     db.prepare('INSERT INTO events (job_id, kind, date, notes, created_at) VALUES (?, ?, ?, ?, ?)').run(jobId, kind, date, notes, new Date().toISOString());
     if (after !== job.status) db.prepare('UPDATE jobs SET status = ? WHERE id = ?').run(after, jobId);
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
   return { company: job.company, title: job.title, before: job.status, after };
 }
 
