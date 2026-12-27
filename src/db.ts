@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MAX_AGE_DAYS } from './filter.ts';
 import { guard, type PostingText } from './guard.ts';
-import { dedupeKey } from './text.ts';
+import { closedByAlive, dedupeKey } from './text.ts';
 import { transaction } from './transaction.ts';
 
 export const ROOT = join(import.meta.dirname, '..');
@@ -108,15 +108,21 @@ function addColumns(db: DatabaseSync, table: string, columns: Record<string, str
  * closed posting is no twin, nor is one no source has shown for MAX_AGE_DAYS, so a role opened again comes back as a new posting. With `employerPage` (the new one
  * links to the employer's own board), a Himalayas posting the owner has not acted on is no twin either: Himalayas' API terms
  * forbid putting a direct link on its jobs, so the employer's posting gets its own row. A posting without its employer's name
- * has no twin.
+ * has no twin. One the owner closed is still the twin of a copy published before it was stored (`postedAt`): that is the same
+ * closed posting from another source.
  */
-export function twinLookup(db: DatabaseSync, now = Date.now()): (key: string, employerPage?: boolean) => { id: string; location: string } | undefined {
+export function twinLookup(db: DatabaseSync, now = Date.now()): (key: string, employerPage?: boolean, postedAt?: string | null) => { id: string; location: string } | undefined {
   const q = db.prepare(`SELECT id, location FROM jobs WHERE dedupe_key = ?1 AND status != 'closed' AND last_seen > ?3
       AND NOT (?2 AND source = 'himalayas' AND status IN ('new', 'evaluated'))
     ORDER BY first_seen, id LIMIT 1`);
+  const closed = db.prepare("SELECT id, location, notes FROM jobs WHERE dedupe_key = ? AND status = 'closed' AND last_seen > ? AND first_seen >= ? ORDER BY first_seen, id");
   const since = new Date(now - MAX_AGE_DAYS * 86_400_000).toISOString();
-  return (key, employerPage = false) =>
-    UNNAMED.test(key) ? undefined : (q.get(key, employerPage ? 1 : 0, since) as { id: string; location: string } | undefined);
+  return (key, employerPage = false, postedAt = null) => {
+    if (UNNAMED.test(key)) return undefined;
+    const twin = q.get(key, employerPage ? 1 : 0, since) as { id: string; location: string } | undefined;
+    if (twin || !postedAt) return twin;
+    return (closed.all(key, since, postedAt) as { id: string; location: string; notes: string }[]).find((r) => !closedByAlive(r.notes));
+  };
 }
 
 /**

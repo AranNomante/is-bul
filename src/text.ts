@@ -108,6 +108,10 @@ const COMPANY_SUFFIX = /[,.]?\s+(inc|llc|ltd|limited|gmbh|corp|corporation|plc|b
 // `slug` drops the signs that tell C, C++ and C# apart.
 const LANGUAGE_SIGNS: [RegExp, string][] = [[/\bc\+\+/gi, 'c plus plus'], [/\b([cf])#/gi, '$1 sharp']];
 
+/** The note `alive` leaves on a posting it closed (the reasons in src/sources/alive.ts, after "<date> closed: "), as the last line of `notes`. */
+export const closedByAlive = (notes: string): boolean =>
+  /^\S+ closed: (?:HTTP (?:404|410) from|no longer on the Ashby board|kariyer\.net says|freehire marks it)/.test(notes.trimEnd().split('\n').at(-1) as string);
+
 /** One company under the names its boards give it: "Acme Inc." and "Acme - Hiring Worldwide" are both "acme". */
 const companyKey = (company: string): string => slug((company.trim().split(/\s+[-–—|(]/)[0] as string).replace(COMPANY_SUFFIX, ''));
 
