@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { escapeRe, norm, words } from './text.ts';
 import type { Contact } from './types.ts';
@@ -262,21 +262,28 @@ export function findBrowser(): string | null {
 
 /**
  * Turns `<name>.md` in `folder` into `<name>.pdf`: contact placeholders filled from config.json, then pandoc to HTML, then a
- * headless browser prints it. The Markdown file is left as it is; the filled HTML goes to `tmpDir`.
+ * headless browser prints it. The Markdown file is left as it is; the filled HTML goes to a folder of its own in `tmpDir`, deleted
+ * at the end: two runs at once would print each other's text.
  */
 export function markdownToPdf(folder: string, name: 'cv' | 'cover-letter', contact: Contact | undefined, tmpDir: string, tools: { pandoc: string; browser: string }): { pdf: string; filled: string; missing: string[]; leftovers: string[] } {
   const source = readFileSync(join(folder, `${name}.md`), 'utf8');
   const { text, missing } = fillContact(source, contact);
-  const md = join(tmpDir, `pdf-${name}.md`);
-  const html = join(tmpDir, `pdf-${name}.html`);
-  const head = join(tmpDir, 'pdf-head.html');
-  writeFileSync(md, fillContact(source, linkContact(contact)).text);
-  writeFileSync(head, PRINT_HEAD);
-  execFileSync(tools.pandoc, [md, '-s', '--metadata', `pagetitle=${name}`, '-H', head, '-o', html], { stdio: 'inherit' });
   const pdf = join(folder, pdfName(contact?.name, name));
-  // The browser says nothing when it cannot replace a PDF that is open elsewhere, and the old one would pass for the new.
-  rmSync(pdf, { force: true });
-  execFileSync(tools.browser, ['--headless', '--disable-gpu', '--no-pdf-header-footer', `--print-to-pdf=${pdf}`, html], { stdio: 'ignore' });
+  const work = mkdtempSync(join(tmpDir, 'pdf-'));
+  try {
+    const md = join(work, `${name}.md`);
+    const html = join(work, `${name}.html`);
+    const head = join(work, 'head.html');
+    writeFileSync(md, fillContact(source, linkContact(contact)).text);
+    writeFileSync(head, PRINT_HEAD);
+    // GitHub's rules: by pandoc's own, a list or heading with no empty line before it becomes part of what is above it.
+    execFileSync(tools.pandoc, [md, '-f', 'gfm+smart', '-s', '--metadata', `pagetitle=${name}`, '-H', head, '-o', html], { stdio: 'inherit' });
+    // The browser says nothing when it cannot replace a PDF that is open elsewhere, and the old one would pass for the new.
+    rmSync(pdf, { force: true });
+    execFileSync(tools.browser, ['--headless', '--disable-gpu', '--no-pdf-header-footer', `--print-to-pdf=${pdf}`, html], { stdio: 'ignore' });
+  } finally {
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
   if (!existsSync(pdf)) throw new Error(`The browser wrote no ${pdf}`);
   return { pdf, filled: text, missing, leftovers: leftovers(text) };
 }

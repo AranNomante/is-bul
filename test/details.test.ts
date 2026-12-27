@@ -152,3 +152,54 @@ test('kariyer.net and LinkedIn leave out a search the site turns down, and stop 
     await assert.rejects(run({ bad: 404 }, ['bad'])[site](), { cause: 404 }, site);
   }
 });
+
+test('fetchLinkedin says so when it can read no card, or no text, on the pages it gets', async () => {
+  const warn = mock.method(console, 'warn', () => {});
+  const said = () => warn.mock.calls.map((c) => String(c.arguments[0])).join('\n');
+  site('<li class="new-card">Backend Engineer</li>', /jobPosting\/(\d+)/, '');
+  assert.deepEqual(await fetchLinkedin(config, openDb(':memory:')), []);
+  assert.match(said(), /no job card on any search page/);
+  const card = `<div data-entity-urn="urn:li:jobPosting:7"><h3 class="base-search-card__title">Backend Engineer</h3>
+    <h4 class="base-search-card__subtitle">Acme</h4><span class="job-search-card__location">Turkey</span></div>`;
+  site(card, /jobPosting\/(\d+)/, '<div class="new-name">Build APIs.</div>');
+  assert.deepEqual(await fetchLinkedin(config, openDb(':memory:')), []);
+  assert.match(said(), /no text on 1 of 1 posting pages/);
+});
+
+test('fetchKariyer reads the first page of every search before any second page, and goes on after a page of known cards', async () => {
+  const from = (start: number, count: number) => Array.from({ length: count }, (_, i) => start + i);
+  const run = async (lists: number[][]) => {
+    const read: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      const { pathname, searchParams } = new URL(url);
+      const page = Number(searchParams.get('cp') ?? 1);
+      read.push(`${pathname.split('/s')[1]}:${page}`);
+      const ids = (lists[Number(pathname.split('/s')[1])] as number[]).slice((page - 1) * 50, page * 50);
+      return new Response(ids.map((id) => `<div data-test="ad-card"><a href="/is-ilani/x-${id}"><p data-test="ad-card-title">Zzz</p></a></div>`).join(''));
+    }) as typeof fetch;
+    const jobs = await fetchKariyer({ ...config, kariyerSearches: lists.map((_, i) => `/is-ilanlari/s${i}`) }, openDb(':memory:'));
+    return { read, found: jobs.length };
+  };
+  assert.equal((await run([from(1, 50), [...from(1, 50), ...from(101, 100)]])).found, 150);
+  const busy = await run(from(0, 12).map((i) => from(i * 1000 + 1, 250)));
+  assert.equal(busy.read.length, 40);
+  assert.deepEqual(busy.read.slice(0, 13), [...from(0, 12).map((i) => `${i}:1`), '0:2']);
+});
+
+test('kariyer.net and LinkedIn ask for no more job pages after one is refused', async () => {
+  const run = async (fetchJobs: typeof fetchKariyer, detail: RegExp, card: (id: number) => string) => {
+    let asked = 0;
+    globalThis.fetch = (async (url: string) => {
+      if (!detail.test(url)) return new Response([1, 2, 3].map(card).join(''));
+      asked++;
+      return new Response('', { status: 403 });
+    }) as typeof fetch;
+    await fetchJobs({ ...config, kariyerSearches: ['/is-ilanlari?kw=x'], linkedinSearches: [{ keywords: 'x', location: 'Turkey' }] }, openDb(':memory:'));
+    return asked;
+  };
+  mock.method(console, 'warn', () => {});
+  assert.equal(await run(fetchKariyer, /\/is-ilani\//, (id) => `<div data-test="ad-card"><a href="/is-ilani/x-${id}"><p data-test="ad-card-title">Backend Engineer</p>
+    <p data-test="subtitle">Company ${id}</p><p data-test="location">İstanbul</p></a></div>`), 1);
+  assert.equal(await run(fetchLinkedin, /\/jobPosting\//, (id) => `<div data-entity-urn="urn:li:jobPosting:${id}"><h3 class="base-search-card__title">Backend Engineer</h3>
+    <h4 class="base-search-card__subtitle">Company ${id}</h4><span class="job-search-card__location">Turkey</span></div>`), 1);
+});

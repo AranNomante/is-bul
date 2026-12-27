@@ -23,6 +23,12 @@ test('retryDelay doubles up to 8 s and follows a short Retry-After', () => {
   assert.equal(retryDelay(0, null, 0.999), 1499);
   assert.equal(retryDelay(0, '5'), 5000);
   assert.equal(retryDelay(0, '600'), null);
+  // The date form of the header; one that has passed asks for no wait of its own.
+  const now = Date.parse('2026-12-27T10:00:00Z');
+  assert.equal(retryDelay(0, 'Sun, 27 Dec 2026 10:00:20 GMT', 0, now), 20_000);
+  assert.equal(retryDelay(0, 'Sun, 27 Dec 2026 11:00:00 GMT', 0, now), null);
+  assert.equal(retryDelay(0, 'Sun, 27 Dec 2026 09:00:00 GMT', 0, now), 1000);
+  assert.equal(retryDelay(0, 'soon', 0, now), 1000);
 });
 
 test('request retries a 429 and a 5xx until an answer comes', async () => {

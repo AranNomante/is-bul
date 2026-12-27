@@ -24,7 +24,7 @@ async function isbulFill({ contact, answers, files }) {
 
   // Statements only the owner can make, private data, and fields that are a trap for bots.
   const NEVER =
-    /password|passport|\bnational id|identity (?:number|card)|social security|\bssn\b|date of birth|birth ?da(?:y|te)|\biban\b|bank account|\bgender\b|\brace\b(?! condition)|ethnic|veteran|disabilit|sexual|\bpronouns?\b|\bi (?:agree|consent|certify|confirm|acknowledge|accept|understand)\b|privacy (?:policy|notice)|terms (?:and conditions|of (?:use|service))|\bconsent\b|signature|leave (?:this )?(?:field )?(?:blank|empty)/;
+    /password|passport|\bnational id|identity (?:number|card)|social security|\bssn\b|date of birth|birth ?da(?:y|te)|\biban\b|bank account|\bgender\b|\brace\b(?! condition)|ethnic|veteran|disabilit|sexual|\bpronouns?\b|\bi (?:agree|consent|certify|confirm|acknowledge|accept|understand)\b|privacy (?:policy|notice)|terms (?:and conditions|of (?:use|service))|\bconsent\b|signature|kvkk|aydinlatma metni|acik riza|kisisel veriler(?:im|iniz)|onayliyorum|kabul ediyorum|dogum tarih|kimlik n(?:o|umara)|cinsiyet|datenschutz|einwillig|geburtsdatum|geschlecht|privacy acknowledg|leave (?:this )?(?:field )?(?:blank|empty)/;
   // Another person's details, and a name in its local script.
   const NOT_OWN = /\b(?:refer\w*|manager|recruiter|supervisor|emergency|friend|colleague|local)\b/;
   // The usual fields, by label or by the field's own name ("candidate.name", "_systemfield_email", "first_name").
@@ -225,7 +225,8 @@ async function isbulFill({ contact, answers, files }) {
       let ok = false;
       if (answer && list) ok = await choose(el, answer);
       else if (answer) {
-        const value = el.type === 'number' ? (String(answer).replace(/(\d),(?=\d{3})/g, '$1').match(/^\d+(?:\.\d+)?/)?.[0] ?? '') : [answer].flat()[0];
+        // "70,000", "70.000" and "70 000" are the same number.
+        const value = el.type === 'number' ? (String(answer).replace(/(\d)[.,\s](?=\d{3}(?!\d))/g, '$1').match(/^\d+(?:\.\d+)?/)?.[0] ?? '') : [answer].flat()[0];
         // Never a cut answer: one too long for the field is left to the owner.
         if (value && !(el.maxLength > 0 && value.length > el.maxLength)) {
           el.focus();

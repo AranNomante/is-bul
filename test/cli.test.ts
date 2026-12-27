@@ -41,6 +41,21 @@ test('fetch does not ask a source again within its interval after a 403', () => 
   assert.match(second, /kariyer: skipped/);
 });
 
+test('fetch starts a source\'s interval before its first request, and takes it back when the source fails', () => {
+  const stub = join(dir, 'fail.mjs');
+  writeFileSync(stub, `import { DatabaseSync } from 'node:sqlite';
+    globalThis.fetch = async () => {
+      console.log('LOGGED', new DatabaseSync('data/isbul.db').prepare("SELECT last_run FROM fetch_log WHERE source_key = 'remotive'").get()?.last_run.slice(0, 4) > '2020');
+      return new Response('', { status: 404 });
+    };`);
+  const run = () => cli(['fetch', '--only', 'remotive'], ['--import', pathToFileURL(stub).href]).out;
+  for (const time of ['first', 'second']) {
+    const out = run();
+    assert.match(out, /LOGGED true/, time);
+    assert.match(out, /remotive: ERROR HTTP 404/, time);
+  }
+});
+
 test('alive waits 3 s between requests to kariyer.net, and not for other boards', () => {
   const d = openDb(join(dir, 'data', 'isbul.db'));
   const add = d.prepare(`INSERT INTO jobs (id, source, company, title, location, url, description, dedupe_key, lane_hint, relevance, first_seen, last_seen)

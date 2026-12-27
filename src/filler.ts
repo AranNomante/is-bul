@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { outdated, pdfName, webLink } from './pdf.ts';
 import { formAnswers, type SheetJob } from './sheet.ts';
@@ -44,7 +44,8 @@ const embedded = (url: string): string =>
  */
 export function writeFiller(dir: string, prepared: { job: SheetJob; folder: string }[], contact: Contact, homeCity: string): FillerPosting[] {
   cpSync(join(import.meta.dirname, 'filler'), dir, { recursive: true });
-  rmSync(join(dir, 'files'), { recursive: true, force: true });
+  const pdfs = join(dir, 'files');
+  mkdirSync(pdfs, { recursive: true });
   const postings: FillerPosting[] = [];
   for (const { job, folder } of prepared) {
     if ((['cv', 'cover-letter'] as const).some((kind) => outdated(folder, `${kind}.md`, pdfName(contact.name, kind)))) continue;
@@ -59,11 +60,13 @@ export function writeFiller(dir: string, prepared: { job: SheetJob; folder: stri
     const cv = attach('cv');
     if (!cv) continue;
     const form = join(folder, 'form.md');
-    const { url, answers } = existsSync(form) ? formAnswers(readFileSync(form, 'utf8'), contact) : { url: undefined, answers: [] };
+    const { url, answers } = existsSync(form) ? formAnswers(readFileSync(form, 'utf8'), fillerContact(contact, homeCity)) : { url: undefined, answers: [] };
     const urls = [embedded(url ?? formPage(job.apply_url || job.url)), job.apply_url, job.url].filter((u): u is string => !!u && /^https?:/.test(u));
     if (urls.length) postings.push({ id: job.id, name: `${job.company} - ${job.title}`, urls, answers, files: { cv, letter: attach('cover-letter') } });
   }
   writeFileSync(join(dir, 'data.json'), JSON.stringify({ contact: fillerContact(contact, homeCity), postings }, null, 1));
+  // Last, and only what is no longer held: another session may be copying the same PDFs.
+  for (const old of readdirSync(pdfs)) if (!postings.some((p) => p.files.cv.path.startsWith(`files/${old}/`))) rmSync(join(pdfs, old), { recursive: true, force: true });
   return postings;
 }
 

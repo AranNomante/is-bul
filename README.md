@@ -176,7 +176,7 @@ The session that runs the round costs more than all of these. On 2026-12-17 a ro
 
 Before any model sees a posting, is-bul drops:
 
-- postings first published more than 60 days ago (mostly evergreen or ghost listings), except on the own boards of the companies you watch, which list only open roles;
+- postings first published (or, without a date, last seen) more than 60 days ago (mostly evergreen or ghost listings), except on the own boards of the companies you watch, which list only open roles;
 - companies on `blockedCompanies`: AI-interview talent pools, AI-training gig platforms and slow talent marketplaces, each with its reason (`/profile` shows the starter list so you can keep, drop or add companies);
 - places on `blockedCountries`, which `/profile` proposes from the regions whose pay sits well below your level;
 - postings that screen applicants with an AI interview, unless `skipAiInterviews` is `false`;
@@ -191,7 +191,7 @@ Stored postings you have not acted on are deleted when they start to match these
 
 ### Troubleshooting
 
-- **A source says "skipped".** It was fetched recently: every source has a minimum interval. `node src/cli.ts fetch --force` ignores it for one run; use it sparingly.
+- **A source says "skipped".** It was fetched recently, or a fetch of it was stopped: every source has a minimum interval. `node src/cli.ts fetch --force` ignores it for one run; use it sparingly.
 - **kariyer.net answers 403 or shows a captcha.** That is its bot check. Wait a few hours and try again; never solve or get around it.
 - **A page shows a bot check in the built-in browser** (Himalayas pages often do). Open the link yourself. is-bul does not get around it, so it writes the CV without seeing the form; paste the form's questions if you want answers.
 - **No PDF.** Install pandoc and Chrome, Edge or Chromium. Or paste the Markdown into Google Docs (Edit > Paste from Markdown) and download it as PDF.
@@ -401,7 +401,7 @@ Turu yürüten oturum bunların hepsinden fazla tutar. 17 Aralık 2026'da genel 
 
 Hiçbir model ilanı görmeden önce is-bul şunları düşürür:
 
-- ilk yayını 60 günden eski ilanlar (çoğu evergreen ya da hayalet ilan); takip ettiğin şirketlerin kendi ilan sayfaları hariç, çünkü orada yalnızca açık ilanlar durur;
+- ilk yayını (tarihi yoksa son görülüşü) 60 günden eski ilanlar (çoğu evergreen ya da hayalet ilan); takip ettiğin şirketlerin kendi ilan sayfaları hariç, çünkü orada yalnızca açık ilanlar durur;
 - `blockedCompanies` listesindeki şirketler: AI mülakatlı aday havuzları, AI eğitim gig platformları ve yavaş aracı pazar yerleri, her biri gerekçesiyle (`/profile` başlangıç listesini gösterir; tutmak, çıkarmak ya da eklemek sana kalır);
 - `blockedCountries` listesindeki yerler: `/profile`, maaşları senin seviyenin belirgin altında kalan bölgeleri önerir;
 - `skipAiInterviews` `false` değilse, adayı AI mülakatıyla eleyen ilanlar;

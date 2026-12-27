@@ -11,7 +11,8 @@ const BASE = 'https://www.kariyer.net';
 
 /**
  * Public search pages (no login) from config.json's `kariyerSearches`, at most MAX_SEARCHES, each read page by page
- * (`cp=<n>`) until a page adds no new card or comes back shorter than the first, at most MAX_PAGES.
+ * (`cp=<n>`) until a page after the first adds no new card or one comes back shorter than the first, at most MAX_PAGES. Page 1 of
+ * every search comes before any page 2, so busy searches do not take all the requests.
  * robots.txt allows /is-ilanlari and ?kw=; it disallows /filtre, ?ckw and ?v=.
  * Detail pages: only for cards that pass the location and lane filter.
  * The site's bot check (PerimeterX) answered 403 with a captcha after ~95 requests in an hour (2026-12-07), so a run
@@ -117,9 +118,11 @@ export async function fetchKariyer(config: Config, db: DatabaseSync): Promise<Ra
   let requests = 0;
   let failed: Error | undefined;
   let refused = false;
-  lists: for (const path of searches) {
-    let firstPage = 0;
-    for (let page = 1; page <= MAX_PAGES && requests < MAX_LIST_PAGES; page++) {
+  // The searches still being read, with the number of cards on their first page.
+  const open = new Map(searches.map((path) => [path, 0]));
+  lists: for (let page = 1; page <= MAX_PAGES; page++) {
+    for (const path of [...open.keys()]) {
+      if (requests >= MAX_LIST_PAGES) break lists;
       if (requests) await sleep(PAUSE_MS);
       requests++;
       let list: KariyerCard[];
@@ -132,13 +135,15 @@ export async function fetchKariyer(config: Config, db: DatabaseSync): Promise<Ra
         refused = !badRequest(e);
         console.warn(`kariyer: ${path} page ${page} failed (${failed.message}); ${refused ? 'no more requests this run' : 'search left out'}`);
         if (refused) break lists;
-        break;
+        open.delete(path);
+        continue;
       }
       const before = cards.size;
       for (const c of list) if (!cards.has(c.id)) cards.set(c.id, c);
-      if (page === 1) firstPage = list.length;
-      // No new card means the last page was passed (or the site ignored the page number); a short page is the last.
-      if (cards.size === before || list.length < firstPage) break;
+      if (page === 1) open.set(path, list.length);
+      // No new card means the last page was passed (or the site ignored the page number), but on page 1 only that another
+      // search listed them; a short page is the last.
+      if (!list.length || (page > 1 && cards.size === before) || list.length < (open.get(path) as number)) open.delete(path);
     }
   }
   if (!cards.size) throw failed ?? new Error('kariyer.net: no job cards on any search page (layout changed, or blocked)');

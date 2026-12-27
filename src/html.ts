@@ -110,6 +110,12 @@ function elementEnd(html: string, tag: string, from: number): number {
   return html.length;
 }
 
+/** The HTML with each "<" after the last ">" escaped: it opens no tag, but would make every tag pattern read on to the end. */
+export function escapeTail(html: string): string {
+  const end = html.lastIndexOf('>') + 1;
+  return html.slice(0, end) + html.slice(end).replaceAll('<', '&lt;');
+}
+
 /** The HTML with every comment blanked out, the length kept, so positions still match. */
 export const blankComments = (html: string): string => html.replace(COMMENT, (c) => ' '.repeat(c.length));
 

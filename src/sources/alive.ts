@@ -51,11 +51,14 @@ export function aliveRequest(job: StoredJob): { url: string; accept: string } | 
  * the board) and answered 404 for 3 that were open.
  */
 export function boardJob(url: string): StoredJob | null {
-  const [, board, id] = url.match(/^https:\/\/(?:job-boards|boards)\.greenhouse\.io\/([^/]+)\/jobs\/(\d+)/) ?? [];
+  const [, board, id] = url.match(/^https:\/\/(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io\/([^/]+)\/jobs\/(\d+)/) ?? [];
   if (id) return { id: `greenhouse:${board}:${id}`, source: 'greenhouse', url };
   const [, org, job] = url.match(/^https:\/\/jobs\.ashbyhq\.com\/([^/]+)\/([0-9a-f-]{36})/) ?? [];
   return job ? { id: `ashby:${org}:${job}`, source: 'ashby', url } : null;
 }
+
+/** The note `alive` leaves on a posting that is gone from its board (the reasons below, after "<date> closed: "). */
+export const GONE_NOTE = /^\S+ closed: (?:HTTP (?:404|410) from|no longer on the Ashby board)/;
 
 /** kariyer.net's notice on a posting the employer took down ("İlan yayından kaldırılmıştır"). */
 const KARIYER_CLOSED = /yayından kaldırılmıştır/i;

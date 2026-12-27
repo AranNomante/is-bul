@@ -32,6 +32,10 @@ test('the filler fills a form and never submits it', { skip: !browser && 'no Chr
     answers: [
       ['Why do you want to work at Acme?', 'I build data tools.\n\nAcme does too.'],
       ['Expected yearly salary in USD', '70,000 USD a year as a contractor.'],
+      ['Aylık net ücret beklentiniz (TL)', '120.000 TL'],
+      ['KVKK aydınlatma metnini okudum, onaylıyorum', 'Evet'],
+      // Only the owner gives these, even when form.md has an answer.
+      ...['Doğum tarihiniz', 'T.C. kimlik numaranız', 'Cinsiyetiniz', 'Kişisel verilerinizin işlenmesine izin veriyor musunuz?', 'Geburtsdatum', 'Geschlecht', 'Ich stimme der Datenschutzerklärung zu', 'Einwilligung', 'Privacy acknowledgement'].map((q) => [q, 'Yes']),
       ['Which level fits you best?', 'Senior'],
       ['Are you authorized to work in Turkey?', 'Yes'],
       ['Do you need visa sponsorship?', 'No, I work remotely from Turkey.'],
@@ -57,6 +61,7 @@ test('the filler fills a form and never submits it', { skip: !browser && 'no Chr
     referrer: '',
     why: 'I build data tools.\n\nAcme does too.',
     salary: '70000',
+    monthly: '120000',
     level: 'senior',
     short: '',
     kept: 'typed by the owner',
@@ -65,13 +70,15 @@ test('the filler fills a form and never submits it', { skip: !browser && 'no Chr
     trap: '',
     location: 'Izmir, Türkiye',
     authorized: 'yes',
+    kvkk: '',
+    private: '',
     tools: 'sql,go',
     sponsorship: 'No',
     consent: 'false',
     autofill: '',
     resume: 'Ada-Lovelace-CV.pdf',
   });
-  assert.deepEqual(out.left, ['Describe yourself in ten characters *', 'I agree to the privacy policy *', 'Your birth date *'].sort());
+  assert.deepEqual(out.left, ['Describe yourself in ten characters *', 'I agree to the privacy policy *', 'KVKK aydınlatma metnini okudum, onaylıyorum *', 'Your birth date *'].sort());
 });
 
 test('the filler reaches fields in shadow roots and picks the resume upload', { skip: !browser && 'no Chrome or Edge' }, () => {
@@ -176,7 +183,7 @@ test('writeFiller packs the postings that have a CV, with form.md as answers', (
       id: 'acme:1',
       name: 'Acme - Engineer',
       urls: ['https://jobs.lever.co/acme/1/apply', 'https://acme.test/jobs/1'],
-      answers: [['LinkedIn', 'linkedin.com/in/ada'], ['Why us?', 'Because.\n\nReally.']],
+      answers: [['LinkedIn', 'https://linkedin.com/in/ada'], ['Why us?', 'Because.\n\nReally.']],
       files: { cv: { name: 'Ada-Lovelace-CV.pdf', path: 'files/acme_1/cv.pdf' }, letter: undefined },
     },
   ]);
@@ -209,4 +216,19 @@ test('writeFiller leaves out a posting whose CV or cover letter changed after it
 test('fillerContact encodes an address and keeps text that is none', () => {
   const { linkedin, website } = fillerContact({ linkedin: 'linkedin.com/in/ağa', website: 'coming soon' }, 'Izmir');
   assert.deepEqual([linkedin, website], ['https://linkedin.com/in/a%C4%9Fa', 'coming soon']);
+});
+
+// Two sessions may write it at once: one must not delete what the other is copying.
+test('writeFiller deletes only the PDFs of postings it no longer holds', () => {
+  const folder = join(dir, 'acme_5');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'Ada-Lovelace-CV.pdf'), 'pdf');
+  const target = join(dir, 'filler-kept');
+  const job = { id: 'acme:5', company: 'Acme', title: 'Engineer', url: 'https://acme.test/jobs/5', status: 'saved' };
+  writeFiller(target, [{ job, folder }], contact, 'Izmir');
+  writeFileSync(join(target, 'files', 'acme_5', 'copying'), '');
+  writeFiller(target, [{ job, folder }], contact, 'Izmir');
+  assert.ok(existsSync(join(target, 'files', 'acme_5', 'copying')));
+  writeFiller(target, [], contact, 'Izmir');
+  assert.ok(!existsSync(join(target, 'files', 'acme_5')));
 });

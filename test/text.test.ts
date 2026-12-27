@@ -113,3 +113,27 @@ test('htmlToText decodes the named entities mail and postings use', () => {
     'We’re “Acme” — Node… Çaç & &unknown;',
   );
 });
+
+test('htmlToText takes no longer than usual on signs that open no tag', () => {
+  for (const piece of ['<a ', '<a b="', '< ']) {
+    for (const end of ['', '>', '">']) {
+      const start = performance.now();
+      htmlToText(piece.repeat(30_000) + end);
+      assert.ok(performance.now() - start < 1000, piece + end);
+    }
+  }
+  assert.equal(htmlToText('<p>Pay < 5k, 3 <4'), 'Pay < 5k, 3 <4');
+});
+
+test('htmlToText leaves out hidden text whose tag has a "<" in it, or that nothing closes', () => {
+  assert.equal(htmlToText('<p>Seen</p><div a< style="display:none">Unseen</div>'), 'Seen');
+  assert.equal(htmlToText('<p>Seen</p><div hidden>Unseen < 5'), 'Seen');
+});
+
+test('excerpt drops only the boilerplate sentence of a posting that is one long line', () => {
+  const e = excerpt(`Acme makes maps.\n${'You need five years of Go. '.repeat(60)}Acme is an equal opportunity employer. Work from Turkey.`, 3500);
+  assert.match(e, /^Acme makes maps\.\nYou need five years of Go\./);
+  assert.match(e, /Work from Turkey\.$/);
+  assert.doesNotMatch(e, /equal opportunity/);
+  assert.equal(excerpt('Acme hires a Backend Engineer. Acme is an equal opportunity employer.', 3500), 'Acme hires a Backend Engineer.');
+});

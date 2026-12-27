@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { guard } from './guard.ts';
 import { baseDomain } from './inbox.ts';
-import { ATTRS, attribute, attributes, blankComments, decodeEntities, hiddenParts, htmlText, OPEN_TAG, RAW_TEXT, stripHidden } from './html.ts';
+import { ATTRS, attribute, attributes, blankComments, decodeEntities, escapeTail, hiddenParts, htmlText, OPEN_TAG, RAW_TEXT, stripHidden } from './html.ts';
 import { norm } from './text.ts';
 
 export type { Hidden } from './html.ts';
@@ -142,7 +142,8 @@ export function mailParts(files: string[], texts: string[]): { html?: string; pl
 }
 
 /** Every check on one message: its HTML part when it has one, and its plain-text part. */
-export function checkMail({ html, plain }: { html?: string; plain?: string }): MailCheck {
+export function checkMail({ html: source, plain }: { html?: string; plain?: string }): MailCheck {
+  const html = source && escapeTail(source);
   const hidden = html ? hiddenParts(html) : [];
   const visible = html ? visibleText(html) : (plain ?? '');
   const onlyPlain = html && plain ? plainOnly(plain, visible) : [];

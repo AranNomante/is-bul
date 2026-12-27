@@ -22,3 +22,18 @@ test('every command has a pointer in .agents/skills with the same name and descr
 test('AGENTS.md names every command', () => {
   assert.ok(read('AGENTS.md').includes(`${names.map((n) => `\`${n}\``).join(', ')}.`));
 });
+
+// Two sessions at once would read each other's posting.
+test('/tailor, /check and /interview name their temporary files after the posting', () => {
+  for (const name of ['tailor', 'check', 'interview']) {
+    const files = read('.claude', 'skills', name, 'SKILL.md').match(/data\/tmp\/(?!cv\.txt)[^\s`"]+/g) ?? [];
+    assert.ok(files.length, name);
+    for (const file of files) assert.match(file, /<fid>|\{id\}/, name);
+  }
+});
+
+test('/scan names its batch files after the lane, so scans of two lanes at once keep apart', () => {
+  const files = read('.claude', 'skills', 'scan', 'SKILL.md').match(/data\/tmp\/(?:batch|evals)-[^\s`"]+/g) ?? [];
+  assert.ok(files.length);
+  for (const file of files) assert.match(file, /-<fl>-/);
+});

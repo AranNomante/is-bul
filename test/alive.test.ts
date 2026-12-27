@@ -23,8 +23,9 @@ test('boardJob names the board posting behind a Greenhouse or Ashby link, and no
   const id = '0b6f2c1e-1111-4222-8333-444455556666';
   assert.equal(boardJob('https://job-boards.greenhouse.io/acme/jobs/123?gh_src=x')?.id, 'greenhouse:acme:123');
   assert.equal(boardJob(`https://jobs.ashbyhq.com/acme/${id}/application`)?.id, `ashby:acme:${id}`);
-  // The EU board has an API host of its own, so its page is asked.
-  for (const url of ['https://job-boards.eu.greenhouse.io/acme/jobs/123', 'https://jobs.ashbyhq.com/acme', 'https://acme.bamboohr.com/careers/12']) assert.equal(boardJob(url), null, url);
+  // An EU board answers on the usual API host too (3 of 3 tried, 2026-12-27).
+  assert.equal(boardJob('https://job-boards.eu.greenhouse.io/acme/jobs/123')?.id, 'greenhouse:acme:123');
+  for (const url of ['https://jobs.ashbyhq.com/acme', 'https://acme.bamboohr.com/careers/12']) assert.equal(boardJob(url), null, url);
 });
 
 test('aliveRequest has no check for sources without a closed signal', () => {

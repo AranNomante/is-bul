@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applySheet, sheetFiles } from '../src/sheet.ts';
+import { applySheet, formAnswers, sheetFiles } from '../src/sheet.ts';
 
 function withFolder(name: string, files: Record<string, string>, run: (folder: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'isbul-sheet-'));
@@ -120,7 +120,7 @@ test("applySheet sends the owner to the employer's page, names the source, and s
 });
 
 test('sheetFiles fills contact answers and drops source notes and owner markers', () => {
-  const form = '# Form: Acme\n\nCover letter: not asked. Form: https://acme.example/apply\n\n### First Name\nFrom config.json contact.\n\n### LinkedIn URL\nFrom config.json contact.\n\n### GitHub\nFrom config.json contact.\n\n### City\nSpringfield\nSource: profile.';
+  const form = '# Form: Acme\n\nCover letter: not asked. Form: https://acme.example/apply\n\n### First Name\nFrom config.json contact.\n\n### LinkedIn URL\nRequired. From config.json contact.\n\n### GitHub\nFrom config.json contact.\n\n### City\nSpringfield\nSource: profile.';
   withFolder('ashby_acme_1', { 'form.md': form }, (folder) => {
     const { markdown, brief } = sheetFiles(folder, 'out/ashby_acme_1', job, { name: 'Ada Lovelace', linkedin: 'linkedin.com/in/ada' });
     assert.match(markdown, /### LinkedIn URL\nlinkedin\.com\/in\/ada\n/);
@@ -158,4 +158,13 @@ test('a PDF or email older than its Markdown is not offered to send', () => {
       assert.match(text, /Missing or out of date: the CV PDF, the cover letter PDF, email\.txt; make them with node src\/cli\.ts pdf ashby:acme:1/);
     }
   });
+});
+
+test('formAnswers keeps a question about privacy and an answer with a line that starts with #, and leaves out consents', () => {
+  const part = (heading: string, answer: string) => `### ${heading} (required)\n${answer}\n\n`;
+  const form = ['Privacy', 'Privacy policy', 'Privacy acknowledgement', 'Data processing consent'].map((h) => part(h, 'Yes')).join('') + part('Your experience with data privacy rules', 'Deletion jobs.') + part('Why Acme?', 'Two reasons:\n#1 the product\n#2 the team');
+  assert.deepEqual(formAnswers(form, {}).answers, [
+    ['Your experience with data privacy rules', 'Deletion jobs.'],
+    ['Why Acme?', 'Two reasons:\n#1 the product\n#2 the team'],
+  ]);
 });

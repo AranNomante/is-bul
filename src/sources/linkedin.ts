@@ -116,7 +116,10 @@ export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<R
     }
   }
   if (failed && !refused && !jobs.size) throw failed;
-  if (!jobs.size) return [];
+  if (!jobs.size) {
+    if (!first && !failed) console.warn('linkedin: no job card on any search page (layout changed, or nothing was posted)');
+    return [];
+  }
   const rows = db.prepare("SELECT id, location FROM jobs WHERE source = 'linkedin' AND description != ''").all() as { id: string; location: string }[];
   const stored = new Set(rows.map((r) => r.id));
   // The card names the country only: without the note the pre-filter would drop a posting it kept.
@@ -158,6 +161,8 @@ export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<R
     });
   const left = wanted.length - MAX_DETAILS;
   if (left > 0) console.warn(`linkedin: ${left} posting${left > 1 ? 's' : ''} left unread, a run reads ${MAX_DETAILS}`);
+  let pages = 0;
+  let noText = 0;
   for (const job of wanted.slice(0, MAX_DETAILS)) {
     await sleep(PAUSE_MS);
     try {
@@ -166,8 +171,11 @@ export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<R
       console.warn(`linkedin: detail ${job.externalId} failed (${(e as Error).message}); no more details this run`);
       break;
     }
+    pages++;
+    if (!job.description) noText++;
     job.location = widenLocation(job.location, job.remote, job.description);
     if (job.description && 'skip' in screen(job, config)) markRead.run(job.externalId, new Date().toISOString());
   }
+  if (noText) console.warn(`linkedin: no text on ${noText} of ${pages} posting pages (layout changed?); those postings are left out`);
   return withText();
 }

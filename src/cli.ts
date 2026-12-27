@@ -240,6 +240,8 @@ async function fetchAll(): Promise<void> {
       console.log(`${t.key}: skipped, asked less than its interval ago (--force to override)`);
       return;
     }
+    // Before the first request, so a second fetch meanwhile, or one after this run is stopped, does not ask again.
+    logFetch(db, t.key, now());
     try {
       // Stored source by source: LinkedIn takes minutes, and a run stopped meanwhile keeps what the others brought.
       const jobs = await t.run();
@@ -247,8 +249,8 @@ async function fetchAll(): Promise<void> {
       read.add(t.key);
     } catch (e) {
       const refused = e instanceof Error && e.cause === 403;
-      // A refusal (a bot check, say) must not be pushed, so it starts the source's interval too.
-      if (refused) logFetch(db, t.key, now());
+      // A refusal (a bot check, say) must not be pushed: only another failure takes the interval back.
+      if (!refused) logFetch(db, t.key, last?.last_run ?? new Date(0).toISOString());
       console.log(`${t.key}: ERROR ${e instanceof Error ? e.message : e}${refused ? `; refused, not asked again for ${t.minHours} h` : ''}`);
     }
   });
