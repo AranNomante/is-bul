@@ -1,4 +1,4 @@
-import { ANY_TAG, ATTRS, decodeEntities, LIST_ITEM, stripHidden } from './html.ts';
+import { ANY_TAG, ATTRS, decodeEntities, escapeTail, LIST_ITEM, stripHidden } from './html.ts';
 
 export { decodeEntities };
 
@@ -10,7 +10,7 @@ const PARAGRAPH = new RegExp(String.raw`<p\b${ATTRS}>`, 'gi');
  * is where a line addressed to an AI would hide.
  */
 export function htmlToText(html: string): string {
-  const s = stripHidden(/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html)
+  const s = stripHidden(escapeTail(/&lt;\/?[a-z]/i.test(html) ? decodeEntities(html) : html))
     .replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(LIST_ITEM, '\n- ')
@@ -52,7 +52,7 @@ const BOILERPLATE =
   /equal (?:employment )?opportunit|without regard to|reasonable accommodation|e-verify|privacy (?:notice|policy|statement)|kvkk|kişisel verilerin korunması|aydınlatma metni|fırsat eşitliği|#li-[a-z0-9]+/i;
 // Lines that usually hold what triage scores: requirements, seniority, location and work model, contract and pay.
 const KEY_LINE = words(
-  String.raw`requirements?|qualifications?|must|required|experience|years?|skills?|proficien\w*|degree|nice to have|bonus|location|remote|hybrid|on-?site|office|time ?zones?|visa|sponsor\w*|work (?:permit|authori[sz]ation)|relocat\w*|contract\w*|full[- ]time|part[- ]time|salary|compensation|nitelik\w*|aranan|deneyim\w*|tecrübe\w*|yıl|lokasyon|konum|uzaktan|hibrit|ofis\w*|maaş`,
+  String.raw`requirements?|qualifications?|must|required|experience|years?|skills?|proficien\w*|degree|nice to have|bonus|location|turkey|türkiye|(?:work|working|live|living|based|located|hire|hiring|candidates|applicants)[^.]{0,20} (?:anywhere|any country|worldwide|globally|emea|europe)|remote|hybrid|on-?site|office|time ?zones?|visa|sponsor\w*|work (?:permit|authori[sz]ation)|relocat\w*|contract\w*|full[- ]time|part[- ]time|salary|compensation|nitelik\w*|aranan|deneyim\w*|tecrübe\w*|yıl|lokasyon|konum|uzaktan|hibrit|ofis\w*|maaş`,
 );
 
 /**
@@ -61,7 +61,8 @@ const KEY_LINE = words(
  * name requirements, location, work model or pay, in their order. "[...]" marks each gap.
  */
 export function excerpt(text: string, chars: number): string {
-  const lines = text.split('\n').filter((l) => !BOILERPLATE.test(l));
+  // A posting may be one long line: by sentence, so that one notice does not take the rest with it.
+  const lines = text.split('\n').flatMap((l) => (l.length > 1000 || l === text ? l.split(/(?<=[.!?])\s+/) : [l])).filter((l) => !BOILERPLATE.test(l));
   const whole = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   if (whole.length <= chars) return whole;
   const out: string[] = [];
@@ -124,10 +125,8 @@ export const dedupeKey = (company: string, title: string): string =>
 
 /** Adds a city to a stored location list ("; " separated) unless it is there already, ignoring case. */
 export function mergeLocations(stored: string, incoming: string): string {
-  const have = stored.split('; ').map((l) => l.trim()).filter(Boolean);
-  const add = incoming.trim();
-  if (!add || have.some((l) => norm(l) === norm(add))) return stored;
-  return [...have, add].join('; ');
+  const parts = [...stored.split('; '), ...incoming.split('; ')].map((l) => l.trim()).filter(Boolean);
+  return parts.filter((l, i) => parts.findIndex((p) => norm(p) === norm(l)) === i).join('; ');
 }
 
 export const unique = (xs: (string | null | undefined)[]): string[] => [

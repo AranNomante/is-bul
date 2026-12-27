@@ -13,6 +13,7 @@
   <label>Referrer's email <input id="referrer" type="email"></label>
   <label for="why">Why do you want to work at Acme? *</label> <textarea id="why" required></textarea>
   <label>Expected yearly salary in USD * <input id="salary" type="number" required></label>
+  <label>Aylık net ücret beklentiniz (TL) * <input id="monthly" type="number" required></label>
   <label>Which level fits you best? <select id="level"><option value="">Please select</option><option value="mid">Mid</option><option value="senior">Senior</option></select></label>
   <label>Describe yourself in ten characters * <input id="short" maxlength="10" required></label>
   <label>What is your notice period? <input id="kept" value="typed by the owner"></label>
@@ -34,6 +35,22 @@
     <label><input type="checkbox" name="tools" value="rust"> Rust</label>
     <label><input type="checkbox" name="tools" value="go"> Go</label>
   </fieldset>
+  <fieldset>
+    <legend>KVKK aydınlatma metnini okudum, onaylıyorum *</legend>
+    <label><input type="radio" name="kvkk" value="yes"> Evet</label>
+    <label><input type="radio" name="kvkk" value="no"> Hayır</label>
+  </fieldset>
+  <div id="private">
+    <label>Doğum tarihiniz <input></label>
+    <label>T.C. kimlik numaranız <input></label>
+    <label>Cinsiyetiniz <input></label>
+    <label>Kişisel verilerinizin işlenmesine izin veriyor musunuz? <input></label>
+    <label>Geburtsdatum <input></label>
+    <label>Geschlecht <input></label>
+    <label>Ich stimme der Datenschutzerklärung zu <input></label>
+    <label>Einwilligung <input></label>
+    <label>Privacy acknowledgement <input></label>
+  </div>
   <div>
     <label>Do you need visa sponsorship?</label>
     <div id="sponsorship"><button type="button" aria-pressed="false">Yes</button><button type="button" aria-pressed="false">No</button><input type="checkbox" class="hidden" tabindex="-1"></div>
@@ -80,9 +97,11 @@
   };
   function report({ left }) {
     const values = {};
-    for (const id of ['first_name', 'last_name', 'email', 'phone', 'linkedin', 'referrer', 'why', 'salary', 'level', 'short', 'kept', 'password', 'birth', 'trap']) values[id] = document.getElementById(id).value;
+    for (const id of ['first_name', 'last_name', 'email', 'phone', 'linkedin', 'referrer', 'why', 'salary', 'monthly', 'level', 'short', 'kept', 'password', 'birth', 'trap']) values[id] = document.getElementById(id).value;
     values.location = input.nextElementSibling.textContent;
     values.authorized = [...document.querySelectorAll('[name=authorized]:checked')].map((el) => el.value).join();
+    values.kvkk = [...document.querySelectorAll('[name=kvkk]:checked')].map((el) => el.value).join();
+    values.private = [...document.querySelectorAll('#private input')].map((el) => el.value).join('');
     values.tools = [...document.querySelectorAll('[name=tools]:checked')].map((el) => el.value).join();
     values.sponsorship = [...document.querySelectorAll('#sponsorship [aria-pressed=true]')].map((el) => el.textContent).join();
     values.consent = String(document.querySelector('#consent').checked);

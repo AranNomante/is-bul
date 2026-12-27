@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { twinLookup } from '../db.ts';
 import { LANES } from '../evals.ts';
-import { laneHint, screen } from '../filter.ts';
+import { laneHint, OPEN_NOTE, screen, widenLocation } from '../filter.ts';
 import { badRequest, getText } from '../http.ts';
 import { decodeEntities, dedupeKey, htmlToText, toIso } from '../text.ts';
 import type { Config, LinkedinSearch, RawJob } from '../types.ts';
@@ -21,6 +21,8 @@ const MAX_DETAILS = 60;
 const PAUSE_MS = 3000;
 /** Posted in the last week. */
 const POSTED_WITHIN = 'r604800';
+/** A posting read and left out is not read again while the searches can still list it. */
+const READ_DAYS = 8;
 
 export interface LinkedinCard {
   id: string;
@@ -114,8 +116,17 @@ export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<R
     }
   }
   if (failed && !refused && !jobs.size) throw failed;
-  if (!jobs.size) return [];
-  const stored = new Set((db.prepare("SELECT id FROM jobs WHERE source = 'linkedin' AND description != ''").all() as { id: string }[]).map((r) => r.id));
+  if (!jobs.size) {
+    if (!first && !failed) console.warn('linkedin: no job card on any search page (layout changed, or nothing was posted)');
+    return [];
+  }
+  const rows = db.prepare("SELECT id, location FROM jobs WHERE source = 'linkedin' AND description != ''").all() as { id: string; location: string }[];
+  const stored = new Set(rows.map((r) => r.id));
+  // The card names the country only: without the note the pre-filter would drop a posting it kept.
+  for (const r of rows) {
+    const j = jobs.get(r.id.slice('linkedin:'.length));
+    if (j && r.location.includes(OPEN_NOTE)) j.location = r.location;
+  }
   const twinOf = twinLookup(db);
   for (const j of jobs.values()) {
     const id = `linkedin:${j.externalId}`;
@@ -128,13 +139,31 @@ export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<R
   // A refused search means LinkedIn is limiting this run: no detail requests on top.
   if (refused) return withText();
 
-  // Cards carry no description: fetch it for new postings the pre-filter would keep, core lane first.
+  // Cards carry no description: fetch it for new postings the pre-filter would keep, core lane first. LinkedIn lists a remote
+  // posting under one country even when it is open to many, so one that only its place rules out is read too, after the others.
+  // The newest come first, so no search takes all the reads, and a role listed once per country is read once a run.
+  const outOfReach = (j: RawJob): boolean => {
+    const pf = screen(j, config);
+    return 'skip' in pf && pf.skip === 'location';
+  };
   const lane = (j: RawJob): number => LANES.indexOf(laneHint(j.title, config) as string);
+  db.prepare('DELETE FROM linkedin_read WHERE read_at < ?').run(new Date(Date.now() - READ_DAYS * 86_400_000).toISOString());
+  const read = new Set((db.prepare('SELECT id FROM linkedin_read').all() as { id: string }[]).map((r) => r.id));
+  const markRead = db.prepare('INSERT OR REPLACE INTO linkedin_read (id, read_at) VALUES (?, ?)');
+  const roles = new Set<string>();
   const wanted = [...jobs.values()]
-    .filter((j) => !stored.has(`linkedin:${j.externalId}`) && 'lane' in screen(j, config))
-    .sort((a, b) => lane(a) - lane(b))
-    .slice(0, MAX_DETAILS);
-  for (const job of wanted) {
+    .filter((j) => !stored.has(`linkedin:${j.externalId}`) && !read.has(j.externalId))
+    .filter((j) => 'lane' in screen(j.remote && outOfReach(j) ? { ...j, location: '' } : j, config))
+    .sort((a, b) => lane(a) - lane(b) || Number(outOfReach(a)) - Number(outOfReach(b)) || (b.postedAt ?? '').localeCompare(a.postedAt ?? ''))
+    .filter((j) => {
+      const key = dedupeKey(j.company, j.title);
+      return !roles.has(key) && roles.add(key);
+    });
+  const left = wanted.length - MAX_DETAILS;
+  if (left > 0) console.warn(`linkedin: ${left} posting${left > 1 ? 's' : ''} left unread, a run reads ${MAX_DETAILS}`);
+  let pages = 0;
+  let noText = 0;
+  for (const job of wanted.slice(0, MAX_DETAILS)) {
     await sleep(PAUSE_MS);
     try {
       job.description = parseLinkedinDetail(await getText(`${BASE}/jobs-guest/jobs/api/jobPosting/${job.externalId}`));
@@ -142,6 +171,11 @@ export async function fetchLinkedin(config: Config, db: DatabaseSync): Promise<R
       console.warn(`linkedin: detail ${job.externalId} failed (${(e as Error).message}); no more details this run`);
       break;
     }
+    pages++;
+    if (!job.description) noText++;
+    job.location = widenLocation(job.location, job.remote, job.description);
+    if (job.description && 'skip' in screen(job, config)) markRead.run(job.externalId, new Date().toISOString());
   }
+  if (noText) console.warn(`linkedin: no text on ${noText} of ${pages} posting pages (layout changed?); those postings are left out`);
   return withText();
 }

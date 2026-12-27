@@ -31,12 +31,25 @@ test('dedupeKey keeps different companies and different titles apart', () => {
   assert.notEqual(dedupeKey('Acme', 'Backend Engineer'), dedupeKey('Acme', 'Frontend Engineer'));
 });
 
+test('excerpt keeps a late line that says where the work can be done from', () => {
+  const filler = Array.from({ length: 60 }, (_, i) => `- You will build part ${i} of our backend with a friendly team.`).join('\n');
+  for (const line of ['- Work from anywhere in the world.', 'We are hiring across Europe.', 'Candidates from any country can apply.']) {
+    assert.ok(excerpt(`${filler}\n${line}\n${filler}`, 3500).includes(line), line);
+  }
+  // A slogan takes no room from the requirements.
+  const slogan = 'Our product is loved by teams in Europe and used globally.';
+  assert.ok(!excerpt(`${filler}\n${slogan}\n${filler}`, 3500).includes(slogan));
+});
+
 test('mergeLocations lists each city once, ignoring case', () => {
   assert.equal(mergeLocations('Istanbul', 'Ankara'), 'Istanbul; Ankara');
   assert.equal(mergeLocations('Istanbul; Ankara', 'ankara'), 'Istanbul; Ankara');
   assert.equal(mergeLocations('Istanbul', 'Istanbul'), 'Istanbul');
   assert.equal(mergeLocations('Istanbul', ''), 'Istanbul');
   assert.equal(mergeLocations('', 'Izmir'), 'Izmir');
+  // A place with a note in it is seen again on every fetch.
+  const noted = "Madrid; freehire's guess: ES only";
+  assert.equal(mergeLocations(mergeLocations('Worldwide', noted), noted), `Worldwide; ${noted}`);
 });
 
 test('toIso treats zone-less timestamps as UTC', () => {
@@ -99,4 +112,28 @@ test('htmlToText decodes the named entities mail and postings use', () => {
     htmlToText('We&rsquo;re &ldquo;Acme&rdquo; &mdash; Node&hellip; &Ccedil;a&ccedil; &AMP; &unknown;'),
     'We’re “Acme” — Node… Çaç & &unknown;',
   );
+});
+
+test('htmlToText takes no longer than usual on signs that open no tag', () => {
+  for (const piece of ['<a ', '<a b="', '< ']) {
+    for (const end of ['', '>', '">']) {
+      const start = performance.now();
+      htmlToText(piece.repeat(30_000) + end);
+      assert.ok(performance.now() - start < 1000, piece + end);
+    }
+  }
+  assert.equal(htmlToText('<p>Pay < 5k, 3 <4'), 'Pay < 5k, 3 <4');
+});
+
+test('htmlToText leaves out hidden text whose tag has a "<" in it, or that nothing closes', () => {
+  assert.equal(htmlToText('<p>Seen</p><div a< style="display:none">Unseen</div>'), 'Seen');
+  assert.equal(htmlToText('<p>Seen</p><div hidden>Unseen < 5'), 'Seen');
+});
+
+test('excerpt drops only the boilerplate sentence of a posting that is one long line', () => {
+  const e = excerpt(`Acme makes maps.\n${'You need five years of Go. '.repeat(60)}Acme is an equal opportunity employer. Work from Turkey.`, 3500);
+  assert.match(e, /^Acme makes maps\.\nYou need five years of Go\./);
+  assert.match(e, /Work from Turkey\.$/);
+  assert.doesNotMatch(e, /equal opportunity/);
+  assert.equal(excerpt('Acme hires a Backend Engineer. Acme is an equal opportunity employer.', 3500), 'Acme hires a Backend Engineer.');
 });

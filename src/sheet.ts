@@ -100,7 +100,7 @@ function pasteReady(markdown: string, contact: Contact): string {
       if (line !== raw && !/[\p{L}\p{N}]/u.test(line)) return [];
       if (line.startsWith('#')) heading = line;
       if (/^(Source|How|Add):/.test(line)) return [];
-      if (!/^from config\.json contact/i.test(line)) return [line];
+      if (!/from config\.json contact/i.test(line)) return [line];
       return [fields.find(([re]) => re.test(heading))?.[1] || ''];
     })
     .join('\n');
@@ -109,11 +109,11 @@ function pasteReady(markdown: string, contact: Contact): string {
 // Fields the owner fills without looking, and statements only they can make: no line in the sheet.
 const OBVIOUS =
   /^(?:(?:your|full|first|last|legal|preferred|given|family|middle) )*(?:name|surname|e-?mail(?: address)?|(?:mobile |tele)?phone(?: number)?|(?:upload )?(?:your )?(?:resume|cv)(?:\/(?:resume|cv))?)$/i;
-const STATEMENT = /\bconsent\b|privacy|captcha|human check/i;
+const STATEMENT = /\bconsent\b|privacy(?=$| (?:policy|notice|statement|acknowledg))|captcha|human check/i;
 
 /** form.md's questions with their answers, each `###` part as it stands: no intro, no obvious fields, no checks. */
 function answerParts(form: string): string[] {
-  return form.split(/^(?=#)/m).filter((part) => {
+  return form.split(/^(?=#+ )/m).filter((part) => {
     const heading = part.match(/^### (.+)/)?.[1]?.replace(/\s*\([^)]*\)\s*$/, '');
     if (!heading || STATEMENT.test(heading)) return false;
     return !heading.split(/\s*(?:,|&|\band\b)\s*/).filter(Boolean).every((field) => OBVIOUS.test(field.trim()));

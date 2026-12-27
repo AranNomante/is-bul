@@ -191,16 +191,43 @@ export function needsForeignPermit(text: string): boolean {
 // Jobgether opens a posting with "the offer is available from: Europe, EMEA, Poland": the regions only say where the countries lie.
 const AVAILABLE_FROM = /offer is available from:([^\n]*)/;
 const REGION = /^(?!south africa$)(?:(?:(?:north|south|east|west|central|southeast|northern|southern|eastern|western|latin|sub-saharan) )*(?:europe|asia|africa|america)|americas|european union|eu|emea|apac|asia pacific|latam|mena|middle east|oceania|)$/;
-// What opens such a posting wider: Turkey, or work from anywhere. "Customers worldwide" and "from anywhere in Poland" do not.
+// What opens a posting wider: Turkey, or work from anywhere. "Customers worldwide", "available in any country" and "anywhere in Poland" do not.
 const OPEN_WIDER = words(
-  String.raw`turkey|türkiye|turkiye|(?:available|work|working|live|living|based|located|remote|remotely|hire|hiring)(?: from)?[ :,(–-]+(?:anywhere(?! (?:with)?in (?!the world|europe|emea))|worldwide|globally)`,
+  String.raw`turkey|türkiye|turkiye|(?:available(?: from)?|(?:location|candidates|applicants|work|working|live|living|based|located|remote|remotely|hire|hiring)(?: from| in)?)[ :,(–-]+(?:any(?:where| location| country)(?! (?:with)?in (?!the world|europe|emea))|worldwide|globally)`,
 );
 
 /** Whether a posting's "available from" header names countries abroad only, and nothing in the text opens it wider. */
 export function limitedAbroad(text: string): boolean {
   const t = norm(text);
   const places = AVAILABLE_FROM.exec(t)?.[1]?.replace(/\.(?:\s.*)?$/, '').split(',').map((p) => p.trim()) ?? [];
-  return places.some((p) => !REGION.test(p)) && !OPEN_WIDER.test(t);
+  return places.some((p) => !REGION.test(p)) && !opensWider(text);
+}
+
+// Where the work can be done from: "remote across EMEA", "based anywhere in Europe". "Customers based in Europe" matches too; triage reads on.
+const OPEN_REGION = words(
+  String.raw`(?:location|candidates|applicants|work|live|living|based|located|remote|remotely|hire|hiring)(?: (?:from|in|within|across|throughout|anywhere))*[ :,(–-]+(?:emea|europe)`,
+);
+
+// A perk, not the place of work: "work from anywhere up to 3 weeks a year", "30 days of work from anywhere program".
+const PERK_TIME = String.raw`(?:\d+|one|two|three|four|five|six|eight)[- ](?:working )?(?:day|week|month)s?(?!\p{L})`;
+// "5 days a week" and "6-month contract" are no perks: a perk has a limit too.
+const PERK_LIMIT = words('up to|(?:a|per|each|every) year|annually|yearly|option|program(?:me)?|policy');
+const ANYWHERE_PERK = new RegExp(`${PERK_TIME}[^,|]{0,40}work(?:ing)? from any|work(?:ing)? from any[^,|]{0,40}${PERK_TIME}`, 'u');
+
+/** Whether a posting's text opens the job to Turkey, Europe, EMEA or anywhere, whatever single country its source lists it under. */
+export function opensWider(text: string): boolean {
+  return norm(text)
+    .split(/\n|[.!?;]\s/)
+    .some((s) => (OPEN_WIDER.test(s) || OPEN_REGION.test(s)) && !(ANYWHERE_PERK.test(s) && PERK_LIMIT.test(s)));
+}
+
+/** Added to the location of a remote posting whose text opens it wider than its source lists it: `keepLocation` then keeps it. */
+export const OPEN_NOTE = "is-bul's reading: open to Europe or anywhere";
+
+/** The location to store for a remote posting listed out of reach: with `OPEN_NOTE` when its text opens it wider, else as it is. */
+export function widenLocation(location: string, remote: boolean | null, text: string): string {
+  if (!remote || keepLocation(location, remote) || !opensWider(text)) return location;
+  return [location, OPEN_NOTE].filter(Boolean).join('; ');
 }
 
 /** Whether the location names a country on `blockedCountries`, or one of its aliases, as whole words. */

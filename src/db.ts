@@ -64,6 +64,10 @@ export function openDb(file = join(ROOT, 'data', 'isbul.db')): DatabaseSync {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS events_job ON events (job_id);
+    CREATE TABLE IF NOT EXISTS linkedin_read (
+      id TEXT PRIMARY KEY,
+      read_at TEXT NOT NULL
+    );
   `);
   addFlags(db);
   addAppliedAt(db);

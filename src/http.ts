@@ -12,9 +12,10 @@ export const MAX_RETRIES = 4;
 const MAX_WAIT_MS = 60_000;
 export const RETRY_STATUS = (status: number): boolean => status === 429 || status >= 500;
 
-/** How long to wait before retry `attempt` (0-based); null when Retry-After asks for longer than MAX_WAIT_MS. */
-export function retryDelay(attempt: number, retryAfter: string | null, jitter = Math.random()): number | null {
-  const seconds = retryAfter === null ? NaN : Number(retryAfter);
+/** How long to wait before retry `attempt` (0-based); null when Retry-After, in seconds or as a date, asks for longer than MAX_WAIT_MS. */
+export function retryDelay(attempt: number, retryAfter: string | null, jitter = Math.random(), now = Date.now()): number | null {
+  let seconds = retryAfter === null ? NaN : Number(retryAfter);
+  if (retryAfter && Number.isNaN(seconds)) seconds = (Date.parse(retryAfter) - now) / 1000;
   if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000 <= MAX_WAIT_MS ? seconds * 1000 : null;
   return Math.min(1000 * 2 ** attempt, 8000) + Math.floor(jitter * 500);
 }

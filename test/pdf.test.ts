@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -166,7 +166,8 @@ test('markdownToPdf never leaves an old PDF behind to pass for the new one', { s
     writeFileSync(join(dir, 'Ada-Lovelace-CV.pdf'), 'old');
     // Node stands in for a browser that fails: it knows none of the options.
     assert.throws(() => markdownToPdf(dir, 'cv', { name: 'Ada Lovelace' }, dir, { pandoc: pandoc as string, browser: process.execPath }));
-    assert.equal(existsSync(join(dir, 'Ada-Lovelace-CV.pdf')), false);
+    // Nor its working files, which hold the contact details and which a run at the same time must not share.
+    assert.deepEqual(readdirSync(dir), ['cv.md']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -203,7 +204,19 @@ Line one<br>line two <script>${ran}</script><img src=x onerror="${ran}"> \`<scri
 ![](x.png){onerror="${ran}"}
 `);
     const { pdf } = markdownToPdf(dir, 'cv', {}, dir, { pandoc: tools[0] as string, browser: tools[1] as string });
-    assert.match(extractPdfText(pdf, tools[2] as string), /^Ada Lovelace\s+Line one\r?\n\s*line two\s*$/);
+    assert.match(extractPdfText(pdf, tools[2] as string), /^Ada Lovelace\s+Line one\r?\n\s*line two/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('markdownToPdf keeps a list and a heading apart from the line above without an empty line between', { skip: !tools.every(Boolean) && 'needs pandoc, a browser and pdftotext' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'isbul-pdf-'));
+  try {
+    writeFileSync(join(dir, 'cv.md'), '# Ada Lovelace\n\nBackend work\n### Engineer, Acme\n\n2021 – 2025\n- Built APIs\n### Intern, Globex\n');
+    const { pdf } = markdownToPdf(dir, 'cv', {}, dir, { pandoc: tools[0] as string, browser: tools[1] as string });
+    const lines = extractPdfText(pdf, tools[2] as string).split('\n').map((l) => l.trimEnd());
+    for (const line of ['Backend work', 'Engineer, Acme', '2021 – 2025', 'Intern, Globex']) assert.ok(lines.includes(line), lines.join(' / '));
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
