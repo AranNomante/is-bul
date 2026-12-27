@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { htmlText } from '../src/html.ts';
-import { dedupeKey, excerpt, fixMojibake, hiringEmail, htmlToText, mergeLocations, toIso } from '../src/text.ts';
+import { dedupeKey, excerpt, fixMojibake, hiringEmail, htmlToText, mergeLocations, sameCompany, toIso } from '../src/text.ts';
 
 test('htmlToText unescapes Greenhouse content and keeps list items', () => {
   const html = '&lt;p&gt;Tom &amp;amp; Jerry&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Node.js&lt;/li&gt;&lt;li&gt;PostgreSQL&lt;/li&gt;&lt;/ul&gt;';
@@ -21,6 +21,14 @@ test('fixMojibake repairs UTF-8 read as Latin-1 and leaves real text alone', () 
 test('dedupeKey ignores legal suffixes, case and Turkish letters', () => {
   assert.equal(dedupeKey('Acme Data, Inc.', 'Senior Backend Engineer'), dedupeKey('Acme data', 'senior backend engineer'));
   assert.equal(dedupeKey('İnsider A.Ş.', 'Yazılım Mühendisi'), 'insider:yazilim-muhendisi');
+});
+
+test('sameCompany knows a company by the names boards give it', () => {
+  for (const name of ['Acme', 'Acme Inc.', 'acme - Hiring Worldwide', 'Acme | Part of Group', 'Acme Ltd (Remote)', 'Acme Labs', 'acme.com']) {
+    assert.ok(sameCompany('Acme', name), name);
+    assert.ok(sameCompany(name, 'Acme'), name);
+  }
+  for (const [a, b] of [['Acme', 'Acmeon'], ['Acme Labs', 'Acme Data'], ['Go', 'Go Beta'], ['株式会社', '有限会社']] as const) assert.ok(!sameCompany(a, b), `${a}, ${b}`);
 });
 
 test('dedupeKey does not depend on the city, so one role in many cities has one key', () => {

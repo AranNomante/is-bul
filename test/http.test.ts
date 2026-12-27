@@ -62,6 +62,22 @@ test('statusAsker asks a host that answered 403 nothing more, and other hosts st
   assert.equal((await ask('https://b.test/1', 'text/html')).status, 200);
 });
 
+test('statusAsker asks a host that is down or keeps failing only once, and one that answers 404 again', async () => {
+  const calls: string[] = [];
+  const ask = statusAsker(async (url) => {
+    const { host } = new URL(url);
+    calls.push(host);
+    if (host === 'down.test') throw new TypeError('fetch failed');
+    return { status: host === 'busy.test' ? 503 : 404, body: '' };
+  });
+  for (const n of [1, 2]) {
+    await assert.rejects(ask(`https://down.test/${n}`, 'text/html'), /fetch failed/);
+    assert.equal((await ask(`https://busy.test/${n}`, 'text/html')).status, 503);
+    assert.equal((await ask(`https://gone.test/${n}`, 'text/html')).status, 404);
+  }
+  assert.deepEqual(calls, ['down.test', 'busy.test', 'gone.test', 'gone.test']);
+});
+
 test('a failed request carries its status, so fetch can tell a refusal', async () => {
   fakeFetch([403]);
   await assert.rejects(getJson('https://a.test/1'), { message: 'HTTP 403 from a.test', cause: 403 });

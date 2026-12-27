@@ -20,6 +20,9 @@ export function retryDelay(attempt: number, retryAfter: string | null, jitter = 
   return Math.min(1000 * 2 ** attempt, 8000) + Math.floor(jitter * 500);
 }
 
+/** The hosts that answered 403 in this run: the CLI keeps them, so that a later command does not push them either. */
+export const refusedHosts = new Set<string>();
+
 /**
  * One GET, retried with backoff after a 429 or a 5xx (rate limit or a busy server), and once after a network failure:
  * some hosts (Lever's API) often time out while connecting on the first try. A 403 is never retried: kariyer.net's bot
@@ -29,6 +32,7 @@ export async function request(url: string, accept: string, wait: (ms: number) =>
   const get = () => fetch(url, { headers: { ...HEADERS, Accept: accept }, signal: AbortSignal.timeout(30_000) });
   for (let attempt = 0; ; attempt++) {
     const res = await get().catch(get);
+    if (res.status === 403) refusedHosts.add(new URL(url).host);
     if (!RETRY_STATUS(res.status) || attempt === MAX_RETRIES) return res;
     const delay = retryDelay(attempt, res.headers.get('retry-after'));
     if (delay === null) return res;
@@ -55,15 +59,25 @@ export async function getStatus(url: string, accept: string): Promise<{ status: 
   return { status: res.status, body: await res.text() };
 }
 
-/** `getStatus` for several requests in a row: a host that answered 403 is asked nothing more, and its later answers are 403 too. */
-export function statusAsker(get = getStatus): typeof getStatus {
-  const refused = new Set<string>();
+/**
+ * `getStatus` for several requests in a row: a host that answered 403, or that still failed after the retries, is asked nothing more,
+ * and its later answers are the same. Else each posting on a host that is down waits for all the retries again. `refused` names hosts that answered 403 before.
+ */
+export function statusAsker(get = getStatus, refused = new Set<string>()): typeof getStatus {
+  const failed = new Map<string, number | Error>([...refused].map((host) => [host, 403]));
   return async (url, accept) => {
     const { host } = new URL(url);
-    if (refused.has(host)) return { status: 403, body: '' };
-    const answer = await get(url, accept);
-    if (answer.status === 403) refused.add(host);
-    return answer;
+    const before = failed.get(host);
+    if (before instanceof Error) throw before;
+    if (before !== undefined) return { status: before, body: '' };
+    try {
+      const answer = await get(url, accept);
+      if (answer.status === 403 || RETRY_STATUS(answer.status)) failed.set(host, answer.status);
+      return answer;
+    } catch (e) {
+      failed.set(host, e as Error);
+      throw e;
+    }
   };
 }
 

@@ -11,6 +11,8 @@ export interface SheetJob {
   url: string;
   /** The posting on its employer's own board, when `url` is another site's page for it. */
   apply_url?: string | null;
+  /** The form's own page as `/apply` read it, for a posting whose form.md does not name it. */
+  form_url?: string;
   status: string;
 }
 
@@ -38,7 +40,7 @@ export function applySheet(folder: string, rel: string, job?: SheetJob): string[
   const links = (names: string[]) => names.map((f) => `[${f}](${rel}/${f})`).join(', ');
   const lines: string[] = [];
   const form = read('form.md');
-  const formUrl = form.match(FORM_URL)?.[1];
+  const formUrl = form.match(FORM_URL)?.[1] ?? job?.form_url;
   const applyAt = job?.apply_url || job?.url;
   if (job) lines.push(`${job.company} - ${job.title}`, `Apply at: ${applyAt}`);
   if (job && applyAt !== job.url) lines.push(`Found on: ${job.url}`);

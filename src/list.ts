@@ -19,6 +19,9 @@ export interface ListRow {
   posted: string;
   /** Days since `posted`. */
   age_days: number;
+  last_seen: string;
+  /** The owner's applications to other postings of this company, with the day of the last one when it was recorded. */
+  applied_before?: { times: number; last: string | null };
 }
 
 /**
@@ -47,11 +50,10 @@ export const ORDER = {
 
 const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
 
-/** The summary's first sentence, at most 160 characters: the table is shown whole, and the rest is in the evaluation. */
+/** The summary, at most 300 characters: what speaks against a posting (pay, on-site days, a cut text) mostly stands after its first sentence. */
 export function shortSummary(s: string): string {
   const flat = s.replace(/\s+/g, ' ').trim();
-  const first = flat.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? flat;
-  return first.length > 160 ? `${first.slice(0, 157).trimEnd()}...` : first;
+  return flat.length > 300 ? `${flat.slice(0, 297).trimEnd()}...` : flat;
 }
 
 /** What applying takes: a kariyer.net application goes by email, and a posting without a direct link needs the owner's. */
@@ -68,7 +70,8 @@ export function listTable(rows: ListRow[]): string {
     const age = `${r.age_days}d${r.age_days > OLD_DAYS ? ' (old)' : r.age_days <= NEW_DAYS ? ' (new)' : ''}`;
     const name = cell(`${r.company} - ${r.title}`).replace(/[[\]]/g, '\\$&');
     const url = r.url.replace(/[()|\s]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
-    lines.push(`| ${i + 1} | ${r.score} | ${r.verdict} | [${name}](${url}) | ${formLabel(r)} | ${r.remote} | ${age} | ${cell(shortSummary(r.summary))} | ${r.id} |`);
+    const before = r.applied_before ? ` (applied here ${r.applied_before.times}x${r.applied_before.last ? `, last ${r.applied_before.last}` : ''})` : '';
+    lines.push(`| ${i + 1} | ${r.score} | ${r.verdict} | [${name}](${url})${before} | ${formLabel(r)} | ${r.remote} | ${age} | ${cell(shortSummary(r.summary))} | ${r.id} |`);
   });
   return lines.join('\n');
 }
